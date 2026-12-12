@@ -3,20 +3,29 @@ import { EndgameLeaderboardRow, TeamRoleStdDevRow } from "../logic/endgameAnalyt
 import { ROLES, TeamState } from "../logic/gameModel";
 import { downloadBlob, toCsv, toIsoString } from "./csv";
 
-interface SessionCsvExportInput {
-  gameCode: string;
-  sessionData: Record<string, unknown>;
+export interface RoundExport {
+  round: number;
+  /** The settings the round was played with. */
+  config: Record<string, unknown>;
   teams: TeamState[];
-  players: Array<{ id: string; data: Record<string, unknown> }>;
   leaderboardRows: EndgameLeaderboardRow[];
   stdDevRows: TeamRoleStdDevRow[];
 }
 
+interface SessionCsvExportInput {
+  gameCode: string;
+  sessionData: Record<string, unknown>;
+  /** Every round played in the session, oldest first. */
+  rounds: RoundExport[];
+  players: Array<{ id: string; data: Record<string, unknown> }>;
+}
+
+// One row per round, since settings can change between rounds.
 function buildSessionCsv(input: SessionCsvExportInput): string {
-  const config = (input.sessionData.config ?? {}) as Record<string, unknown>;
   const rows: unknown[][] = [
     [
       "game_code",
+      "round",
       "status",
       "created_at",
       "expires_at",
@@ -31,8 +40,11 @@ function buildSessionCsv(input: SessionCsvExportInput): string {
       "config_display_upstream_backorders",
       "config_customer_demand",
     ],
-    [
+  ];
+  input.rounds.forEach(({ round, config }) => {
+    rows.push([
       input.gameCode,
+      round,
       input.sessionData.status ?? "",
       toIsoString(input.sessionData.createdAt),
       toIsoString(input.sessionData.expiresAt),
@@ -46,15 +58,18 @@ function buildSessionCsv(input: SessionCsvExportInput): string {
       config.extraOrderDelay ?? "",
       config.displayUpstreamBackorders ?? "",
       Array.isArray(config.customerDemand) ? config.customerDemand.join(";") : "",
-    ],
-  ];
+    ]);
+  });
   return toCsv(rows);
 }
 
-function buildLeaderboardCsv(rows: EndgameLeaderboardRow[]): string {
-  const table: unknown[][] = [["rank", "team_id", "team_name", "total_cost", "robot_count", "bullwhip"]];
-  rows.forEach((row) => {
+function buildLeaderboardCsv(rounds: RoundExport[]): string {
+  const table: unknown[][] = [
+    ["round", "rank", "team_id", "team_name", "total_cost", "robot_count", "bullwhip"],
+  ];
+  rounds.forEach(({ round, leaderboardRows }) => leaderboardRows.forEach((row) => {
     table.push([
+      round,
       row.rank,
       row.teamId,
       row.teamName,
@@ -62,13 +77,14 @@ function buildLeaderboardCsv(rows: EndgameLeaderboardRow[]): string {
       row.robotCount,
       row.bullwhip === null ? "N/A" : row.bullwhip.toFixed(6),
     ]);
-  });
+  }));
   return toCsv(table);
 }
 
-function buildStdDevCsv(rows: TeamRoleStdDevRow[]): string {
+function buildStdDevCsv(rounds: RoundExport[]): string {
   const table: unknown[][] = [
     [
+      "round",
       "team_id",
       "team_name",
       "retailer_stddev",
@@ -77,8 +93,9 @@ function buildStdDevCsv(rows: TeamRoleStdDevRow[]): string {
       "factory_stddev",
     ],
   ];
-  rows.forEach((row) => {
+  rounds.forEach(({ round, stdDevRows }) => stdDevRows.forEach((row) => {
     table.push([
+      round,
       row.teamId,
       row.teamName,
       row.retailerStdDev.toFixed(6),
@@ -86,13 +103,14 @@ function buildStdDevCsv(rows: TeamRoleStdDevRow[]): string {
       row.distributorStdDev.toFixed(6),
       row.factoryStdDev.toFixed(6),
     ]);
-  });
+  }));
   return toCsv(table);
 }
 
-function buildTeamOrdersCsv(teams: TeamState[]): string {
+function buildTeamOrdersCsv(rounds: RoundExport[]): string {
   const table: unknown[][] = [
     [
+      "round",
       "team_id",
       "team_name",
       "role",
@@ -106,10 +124,11 @@ function buildTeamOrdersCsv(teams: TeamState[]): string {
     ],
   ];
 
-  teams.forEach((team) => {
+  rounds.forEach(({ round, teams }) => teams.forEach((team) => {
     ROLES.forEach((role) => {
       team.stages[role].history.forEach((record) => {
         table.push([
+          round,
           team.id,
           team.name,
           role,
@@ -123,7 +142,7 @@ function buildTeamOrdersCsv(teams: TeamState[]): string {
         ]);
       });
     });
-  });
+  }));
 
   return toCsv(table);
 }
@@ -167,9 +186,9 @@ function buildPlayersCsv(players: Array<{ id: string; data: Record<string, unkno
 export function downloadSessionCsvBundle(input: SessionCsvExportInput): void {
   const files: Record<string, Uint8Array> = {
     "session.csv": strToU8(buildSessionCsv(input)),
-    "leaderboard.csv": strToU8(buildLeaderboardCsv(input.leaderboardRows)),
-    "team_role_stddev.csv": strToU8(buildStdDevCsv(input.stdDevRows)),
-    "team_orders.csv": strToU8(buildTeamOrdersCsv(input.teams)),
+    "leaderboard.csv": strToU8(buildLeaderboardCsv(input.rounds)),
+    "team_role_stddev.csv": strToU8(buildStdDevCsv(input.rounds)),
+    "team_orders.csv": strToU8(buildTeamOrdersCsv(input.rounds)),
     "players.csv": strToU8(buildPlayersCsv(input.players)),
   };
 

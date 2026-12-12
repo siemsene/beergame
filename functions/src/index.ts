@@ -993,9 +993,13 @@ export const joinOrResumePlayer = onCall({ enforceAppCheck: true, maxInstances: 
 
       const playerData = playerSnap.data() as Record<string, unknown>;
       const token = newSessionToken();
+      const isUnseated = typeof playerData.teamId !== "string";
       tx.update(playerRef, {
         sessionTokenHash: hashToken(token),
         lastHeartbeatAt: admin.firestore.FieldValue.serverTimestamp(),
+        // A player the host moved out of a team who signs back in rejoins the
+        // waiting list, so the host can seat them again.
+        ...(isUnseated && playerData.removedAt ? { removedAt: null, removedBy: null } : {}),
       });
 
       payload = {
@@ -1081,10 +1085,37 @@ export const joinOrResumePlayer = onCall({ enforceAppCheck: true, maxInstances: 
     }
 
     if (!selectedTeam || !selectedRole) {
-      throw new HttpsError(
-        "resource-exhausted",
-        "This game is already in progress and all seats are taken."
-      );
+      // Every seat is taken: put the player on the waiting list. The host sees
+      // waiting players and can seat them in a new team.
+      const playerRef = playersRef.doc();
+      tx.set(playerRef, {
+        ...commonPlayerFields,
+        teamId: null,
+        role: null,
+        teamName: null,
+      });
+      tx.set(nameRef, {
+        playerId: playerRef.id,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.update(gameRef, {
+        humanJoinCount: admin.firestore.FieldValue.increment(1),
+      });
+      const waitingOwnerId = gameData.ownerInstructorId;
+      if (typeof waitingOwnerId === "string" && waitingOwnerId.length > 0) {
+        tx.set(
+          db.collection("instructors").doc(waitingOwnerId),
+          { playersJoinedCount: admin.firestore.FieldValue.increment(1) },
+          { merge: true }
+        );
+      }
+      payload = {
+        mode: "waiting",
+        playerId: playerRef.id,
+        role: "pending",
+        sessionToken: token,
+      };
+      return;
     }
 
     const teamData = selectedTeam.data() as Record<string, unknown>;

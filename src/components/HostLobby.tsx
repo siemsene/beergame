@@ -13,6 +13,7 @@ import {
   where,
   writeBatch,
   deleteField,
+  serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../firebase";
 import { createSession, deleteSession } from "../api";
@@ -26,7 +27,11 @@ import {
 } from "../logic/gameModel";
 import { computeOrdersForWeek } from "../logic/robotOrders";
 import { simulateWeek } from "../logic/gameEngine";
-import { BEER_TEAM_NAMES } from "../logic/teamNames";
+import { pickTeamName } from "../logic/teamNames";
+import {
+  seatWaitingPlayers,
+  startNextRound as startNextRoundOp,
+} from "../logic/sessionRounds";
 import TeamOrdersLineChart from "./charts/TeamOrdersLineChart";
 import TeamRoleStdDevGroupedBarChart from "./charts/TeamRoleStdDevGroupedBarChart";
 import { buildLeaderboardRows, buildStdDevRows } from "../logic/endgameAnalytics";
@@ -47,6 +52,14 @@ interface LobbyPlayer {
   name: string;
   normalizedName: string;
   lastHeartbeatAtMs: number | null;
+  teamId: string | null;
+  /** Moved out of a team by the host (replaced by a robot). */
+  removed: boolean;
+}
+
+interface ArchivedRound {
+  round: number;
+  config: GameConfig | null;
 }
 
 interface SessionLite {
@@ -75,6 +88,12 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   const [kickingRoleKey, setKickingRoleKey] = useState<string | null>(null);
   const [csvExporting, setCsvExporting] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
+  const [round, setRound] = useState(1);
+  const [archivedRounds, setArchivedRounds] = useState<ArchivedRound[]>([]);
+  const [viewRound, setViewRound] = useState<number | null>(null);
+  const [archived, setArchived] = useState<{ key: string; teams: TeamState[] } | null>(null);
+  const [seatingBusy, setSeatingBusy] = useState(false);
+  const [roundBusy, setRoundBusy] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
   const advancingTeamsRef = useRef<Set<string>>(new Set());
   const autoAdvanceTimerRef = useRef<number | null>(null);
@@ -131,6 +150,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       }
       const data = snap.data() as Record<string, unknown>;
       setGameStatus(toSessionStatus(data.status));
+      setRound(typeof data.round === "number" && data.round >= 1 ? data.round : 1);
       const nextCfg = isGameConfig(data.config) ? data.config : defaultConfig();
       setConfig(nextCfg);
       setConfigDraft(nextCfg);
@@ -141,7 +161,45 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   }, [gameCode]);
 
   useEffect(() => {
-    if (!gameCode || gameStatus !== "lobby") {
+    if (!gameCode) return;
+    return onSnapshot(collection(db, "games", gameCode, "rounds"), (snap) => {
+      setArchivedRounds(
+        snap.docs
+          .map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              round: typeof data.round === "number" ? data.round : Number(d.id),
+              config: isGameConfig(data.config) ? data.config : null,
+            };
+          })
+          .filter((r) => Number.isFinite(r.round))
+          .sort((a, b) => a.round - b.round)
+      );
+    });
+  }, [gameCode]);
+
+  useEffect(() => {
+    if (!gameCode || viewRound === null) return;
+    let cancelled = false;
+    getDocs(collection(db, "games", gameCode, "rounds", String(viewRound), "teams"))
+      .then((snap) => {
+        if (cancelled) return;
+        setArchived({
+          key: `${gameCode}:${viewRound}`,
+          teams: snap.docs.map((d) => ({ ...(d.data() as TeamState), id: d.id })),
+        });
+      })
+      .catch((err) => {
+        if (import.meta.env.DEV) console.error(err);
+        if (!cancelled) setFeedback({ tone: "error", message: `Unable to load round ${viewRound}.` });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [gameCode, viewRound]);
+
+  useEffect(() => {
+    if (!gameCode || !gameStatus) {
       setPlayers([]);
       return;
     }
@@ -155,6 +213,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             name: typeof data.name === "string" ? data.name : "",
             normalizedName: typeof data.normalizedName === "string" ? data.normalizedName : "",
             lastHeartbeatAtMs: toMillis(data.lastHeartbeatAt),
+            teamId: typeof data.teamId === "string" ? data.teamId : null,
+            removed: Boolean(data.removedAt),
           };
         })
       );
@@ -233,7 +293,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   const startNew = async () => {
     try {
       const created = await createSession({ notes: "", config: sanitizeConfig(defaultConfig()) });
-      setGameCode(created.gameCode);
+      switchSession(created.gameCode);
       localStorage.setItem(HOST_GAME_CODE_KEY, created.gameCode);
       setFeedback({ tone: "success", message: `Session ${created.gameCode} created.` });
     } catch (err) {
@@ -242,8 +302,14 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
     }
   };
 
-  const selectSession = (code: string) => {
+  const switchSession = (code: string) => {
     setGameCode(code);
+    setViewRound(null);
+    setArchivedRounds([]);
+  };
+
+  const selectSession = (code: string) => {
+    switchSession(code);
     localStorage.setItem(HOST_GAME_CODE_KEY, code);
     setFeedback({ tone: "success", message: `Managing session ${code}.` });
   };
@@ -258,7 +324,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       batch.delete(doc(db, "games", gameCode, "players", p.id));
       if (p.normalizedName) batch.delete(doc(db, "games", gameCode, "playerNames", p.normalizedName));
       await batch.commit();
-      setFeedback({ tone: "success", message: "Player removed from lobby." });
+      setFeedback({ tone: "success", message: `${p.name || "Player"} removed from the session.` });
     } catch (err) {
       if (import.meta.env.DEV) console.error(err);
       setFeedback({ tone: "error", message: "Unable to remove player." });
@@ -339,10 +405,70 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
 
       batch.update(gameRef, { status: "in_progress" });
       await batch.commit();
-      setFeedback({ tone: "success", message: "Game started successfully." });
+      // Seat anyone who joined while the teams above were being saved.
+      const latecomers = await seatWaitingPlayers(db, gameCode);
+      setFeedback({
+        tone: "success",
+        message:
+          latecomers > 0
+            ? `Game started. ${latecomers} student(s) who joined during the start were also seated.`
+            : "Game started successfully.",
+      });
     } catch (err) {
       if (import.meta.env.DEV) console.error(err);
       setFeedback({ tone: "error", message: "Unable to start game." });
+    }
+  };
+
+  const seatWaiting = async () => {
+    setSeatingBusy(true);
+    try {
+      const seated = gameCode ? await seatWaitingPlayers(db, gameCode) : 0;
+      setFeedback({
+        tone: "success",
+        message: seated > 0 ? `${seated} waiting student(s) seated.` : "No students are waiting.",
+      });
+    } catch (err) {
+      if (import.meta.env.DEV) console.error(err);
+      setFeedback({ tone: "error", message: "Unable to seat waiting students. Please try again." });
+    } finally {
+      setSeatingBusy(false);
+    }
+  };
+
+  const startNextRound = async () => {
+    if (!gameCode || !config) return;
+    const nextRound = round + 1;
+    if (
+      !window.confirm(
+        `Start round ${nextRound} of session ${gameCode}?\n\n` +
+          "Every team keeps its players and roles and restarts at week 1 with the settings " +
+          `shown on this page. Round ${round} results stay available below.`
+      )
+    ) {
+      return;
+    }
+    setRoundBusy(true);
+    try {
+      await startNextRoundOp(db, gameCode, {
+        round,
+        config,
+        nextConfig: sanitizeConfig(configDraft),
+        notes,
+      });
+      setViewRound(null);
+      const seated = gameCode ? await seatWaitingPlayers(db, gameCode) : 0;
+      setFeedback({
+        tone: "success",
+        message:
+          `Round ${nextRound} started.` +
+          (seated > 0 ? ` ${seated} waiting student(s) were also seated.` : ""),
+      });
+    } catch (err) {
+      if (import.meta.env.DEV) console.error(err);
+      setFeedback({ tone: "error", message: `Unable to start round ${nextRound}.` });
+    } finally {
+      setRoundBusy(false);
     }
   };
 
@@ -350,7 +476,13 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
     if (!gameCode) return;
     try {
       await updateDoc(doc(db, "games", gameCode), { status: "ended" });
-      setFeedback({ tone: "success", message: `Session ${gameCode} marked as ended.` });
+      setFeedback({
+        tone: "success",
+        message:
+          gameStatus === "lobby"
+            ? `Session ${gameCode} ended.`
+            : `Round ${round} of session ${gameCode} ended.`,
+      });
     } catch (err) {
       if (import.meta.env.DEV) console.error(err);
       setFeedback({ tone: "error", message: "Unable to end session." });
@@ -423,6 +555,9 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             teamName: null,
             role: null,
             isRobot: false,
+            // Keeps them off the waiting list unless they sign back in.
+            removedAt: serverTimestamp(),
+            removedBy: "host",
           });
         }
       });
@@ -497,47 +632,89 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
     return { waitingRoles, submittedRoles, waitingTeams };
   }, [teams]);
 
-  const leaderboardRows = useMemo(() => buildLeaderboardRows(teams), [teams]);
-  const stdDevRows = useMemo(() => buildStdDevRows(teams), [teams]);
+  const waitingPlayers = useMemo(
+    () => (gameStatus === "in_progress" ? players.filter((p) => !p.teamId && !p.removed) : []),
+    [gameStatus, players]
+  );
+
+  // The endgame report shows the current round unless an earlier one is picked.
+  const shownRound = viewRound ?? round;
+  const reportTeams = useMemo(
+    () =>
+      viewRound === null
+        ? teams
+        : archived?.key === `${gameCode}:${viewRound}`
+          ? archived.teams
+          : [],
+    [archived, gameCode, teams, viewRound]
+  );
+  const shownRoundConfig =
+    viewRound === null ? config : archivedRounds.find((r) => r.round === viewRound)?.config ?? null;
+  const leaderboardRows = useMemo(() => buildLeaderboardRows(reportTeams), [reportTeams]);
+  const stdDevRows = useMemo(() => buildStdDevRows(reportTeams), [reportTeams]);
   const orderedTeamsForReport = useMemo(() => {
-    const byId = new Map(teams.map((team) => [team.id, team]));
+    const byId = new Map(reportTeams.map((team) => [team.id, team]));
     return leaderboardRows
       .map((row) => byId.get(row.teamId))
       .filter((team): team is TeamState => Boolean(team));
-  }, [teams, leaderboardRows]);
+  }, [reportTeams, leaderboardRows]);
 
   const downloadCompleteData = async () => {
     if (!gameCode) return;
     setCsvExporting(true);
     try {
       const gameRef = doc(db, "games", gameCode);
-      const [gameSnap, teamsSnap, playersSnap] = await Promise.all([
+      const [gameSnap, teamsSnap, playersSnap, roundsSnap] = await Promise.all([
         getDoc(gameRef),
         getDocs(collection(gameRef, "teams")),
         getDocs(collection(gameRef, "players")),
+        getDocs(collection(gameRef, "rounds")),
       ]);
 
       if (!gameSnap.exists()) {
         throw new Error("Session not found.");
       }
 
-      const latestTeams: TeamState[] = teamsSnap.docs.map((teamDoc) => ({
-        ...(teamDoc.data() as TeamState),
-        id: teamDoc.id,
-      }));
-      const latestLeaderboardRows = buildLeaderboardRows(latestTeams);
-      const latestStdDevRows = buildStdDevRows(latestTeams);
+      const toTeams = (docs: typeof teamsSnap.docs): TeamState[] =>
+        docs.map((teamDoc) => ({ ...(teamDoc.data() as TeamState), id: teamDoc.id }));
+      const sessionData = gameSnap.data() as Record<string, unknown>;
+      const currentRound =
+        typeof sessionData.round === "number" && sessionData.round >= 1 ? sessionData.round : 1;
+
+      const pastRounds = await Promise.all(
+        roundsSnap.docs.map(async (roundDoc) => {
+          const data = roundDoc.data() as Record<string, unknown>;
+          const roundTeams = toTeams((await getDocs(collection(roundDoc.ref, "teams"))).docs);
+          return {
+            round: typeof data.round === "number" ? data.round : Number(roundDoc.id),
+            config: isRecord(data.config) ? data.config : {},
+            teams: roundTeams,
+          };
+        })
+      );
+      const allRounds = [
+        ...pastRounds.filter((r) => r.round !== currentRound),
+        {
+          round: currentRound,
+          config: isRecord(sessionData.config) ? sessionData.config : {},
+          teams: toTeams(teamsSnap.docs),
+        },
+      ]
+        .sort((a, b) => a.round - b.round)
+        .map((r) => ({
+          ...r,
+          leaderboardRows: buildLeaderboardRows(r.teams),
+          stdDevRows: buildStdDevRows(r.teams),
+        }));
 
       downloadSessionCsvBundle({
         gameCode,
-        sessionData: gameSnap.data() as Record<string, unknown>,
-        teams: latestTeams,
+        sessionData,
+        rounds: allRounds,
         players: playersSnap.docs.map((playerDoc) => ({
           id: playerDoc.id,
           data: playerDoc.data() as Record<string, unknown>,
         })),
-        leaderboardRows: latestLeaderboardRows,
-        stdDevRows: latestStdDevRows,
       });
 
       setFeedback({ tone: "success", message: "Session data downloaded." });
@@ -555,7 +732,10 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
     try {
       await exportElementToPdf({
         element: reportRef.current,
-        fileName: `${gameCode}-endgame-report.pdf`,
+        fileName:
+          round > 1 || archivedRounds.length > 0
+            ? `${gameCode}-round${shownRound}-endgame-report.pdf`
+            : `${gameCode}-endgame-report.pdf`,
       });
       setFeedback({ tone: "success", message: "PDF report exported." });
     } catch (err) {
@@ -656,8 +836,11 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             <div>
               <h3>Active Session</h3>
               <p>
-                Session <strong>{gameCode}</strong> is currently{" "}
-                <span className={`chip chip-${gameStatus ?? "neutral"}`}>{gameStatus ?? "unknown"}</span>
+                Session <strong>{gameCode}</strong>
+                {round > 1 ? <> · round <strong>{round}</strong></> : null} is currently{" "}
+                <span className={`chip chip-${gameStatus ?? "neutral"}`}>
+                  {(gameStatus ?? "unknown").replace("_", " ")}
+                </span>
               </p>
             </div>
           </div>
@@ -760,12 +943,24 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                 Start game
               </button>
             )}
+            {gameStatus === "ended" && (
+              <button className="btn-primary" onClick={startNextRound} disabled={roundBusy}>
+                {roundBusy ? "Starting…" : `Start round ${round + 1} with the same teams`}
+              </button>
+            )}
             {gameStatus !== "ended" && (
               <button className="btn-danger" onClick={endSession}>
-                End session
+                {gameStatus === "lobby" ? "End session" : `End round ${round}`}
               </button>
             )}
           </div>
+          {gameStatus === "ended" && (
+            <p className="field-help" style={{ marginTop: "0.6rem" }}>
+              To play again with the same session code, change any settings above (for example, turn
+              on the extra order delay), then start the next round. Students stay on their screens and
+              are moved to week 1 automatically. Earlier rounds stay available in the results below.
+            </p>
+          )}
           {!configIsDirty && (
             <p className="field-help" style={{ marginTop: "0.6rem" }}>
               No unsaved changes.
@@ -846,6 +1041,32 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               <span className="chip chip-neutral">{inProgressSummary.waitingTeams} teams waiting</span>
             </div>
           </div>
+
+          {waitingPlayers.length > 0 && (
+            <div className="alert alert-warning waiting-seat-alert" role="status">
+              <div>
+                <strong>
+                  {waitingPlayers.length} student{waitingPlayers.length === 1 ? " is" : "s are"} waiting
+                  for a seat:
+                </strong>{" "}
+                {waitingPlayers.map((p) => p.name).join(", ")}
+                <p className="field-help">
+                  Seating fills robot seats first, then forms new teams (up to four students each,
+                  with robots in any empty roles). New teams start at week 1.
+                </p>
+              </div>
+              <div className="actions-row">
+                <button className="btn-primary" onClick={seatWaiting} disabled={seatingBusy}>
+                  {seatingBusy ? "Seating…" : "Seat waiting students"}
+                </button>
+                {waitingPlayers.map((p) => (
+                  <button key={p.id} className="btn-subtle" onClick={() => removePlayer(p)}>
+                    Remove {p.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {teams.length === 0 ? (
             <div className="empty-state">Waiting for teams to initialize...</div>
@@ -943,12 +1164,47 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               <h3>Endgame Statistics</h3>
               <p>Session results, bullwhip metrics, and order variability by team.</p>
             </div>
-            <span className="chip chip-ended">Session ended</span>
+            <span className="chip chip-ended">
+              {round > 1 ? `Round ${round} ended` : "Session ended"}
+            </span>
           </div>
+
+          {archivedRounds.length > 0 && (
+            <div className="toolbar-field round-picker">
+              <label htmlFor="endgame-round">Show results for</label>
+              <select
+                id="endgame-round"
+                className="select"
+                value={shownRound}
+                onChange={(e) => {
+                  const picked = Number(e.target.value);
+                  setViewRound(picked === round ? null : picked);
+                }}
+              >
+                {archivedRounds
+                  .filter((r) => r.round !== round)
+                  .map((r) => (
+                    <option key={r.round} value={r.round}>
+                      Round {r.round}
+                    </option>
+                  ))}
+                <option value={round}>Round {round} (latest)</option>
+              </select>
+              {shownRoundConfig && (
+                <p className="field-help">
+                  {describeRoundSettings(shownRoundConfig)}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="actions-row export-actions">
             <button className="btn-subtle" onClick={downloadCompleteData} disabled={csvExporting}>
-              {csvExporting ? "Preparing CSV bundle..." : "Download complete data"}
+              {csvExporting
+                ? "Preparing CSV bundle..."
+                : archivedRounds.length > 0
+                  ? "Download complete data (all rounds)"
+                  : "Download complete data"}
             </button>
             <button className="btn-primary" onClick={exportReportPdf} disabled={pdfExporting}>
               {pdfExporting ? "Building PDF..." : "Export leaderboard + charts (PDF)"}
@@ -959,7 +1215,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             <section className="endgame-block">
               <div className="section-header">
                 <div>
-                  <h4>Leaderboard</h4>
+                  <h4>{archivedRounds.length > 0 ? `Leaderboard: round ${shownRound}` : "Leaderboard"}</h4>
                 </div>
               </div>
               <div className="table-wrap">
@@ -1053,21 +1309,16 @@ function RoleDecisionIcon({ isSubmitted }: { isSubmitted: boolean }) {
   );
 }
 
-function pickTeamName(index: number, used: Set<string>): string {
-  const available = BEER_TEAM_NAMES.filter((name) => !used.has(name));
-  let chosen: string;
-  if (available.length > 0) chosen = available[Math.floor(Math.random() * available.length)];
-  else {
-    const base = BEER_TEAM_NAMES[index % BEER_TEAM_NAMES.length];
-    let suffix = 2;
-    chosen = `${base} ${suffix}`;
-    while (used.has(chosen)) {
-      suffix += 1;
-      chosen = `${base} ${suffix}`;
-    }
-  }
-  used.add(chosen);
-  return chosen;
+function describeRoundSettings(cfg: GameConfig): string {
+  return [
+    `${cfg.nWeeks} weeks`,
+    cfg.extraOrderDelay ? "extra order delay on" : "no extra order delay",
+    cfg.displayUpstreamBackorders ? "upstream backorders shown" : "upstream backorders hidden",
+  ].join(" · ");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function toSessionStatus(value: unknown): SessionLite["status"] {

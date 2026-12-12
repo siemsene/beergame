@@ -1018,3 +1018,34 @@
   min-width: 72px;
   justify-content: center;
 }
+
+/* Waiting-for-a-seat list and round picker */
+.alert-warning {
+  background: var(--dash-warning-soft);
+  color: #7a2e0e;
+  border-color: #fdd5ae;
+}
+
+.waiting-seat-alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dash-space-3);
+  margin: 0 0 var(--dash-space-4);
+}
+
+.waiting-seat-alert .field-help {
+  margin: var(--dash-space-2) 0 0;
+}
+
+.waiting-seat-alert .actions-row {
+  margin-top: 0;
+}
+
+.round-picker {
+  max-width: 420px;
+  margin-bottom: var(--dash-space-4);
+}
+
+.round-picker .field-help {
+  margin: var(--dash-space-2) 0 0;
+}

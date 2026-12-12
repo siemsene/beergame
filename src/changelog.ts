@@ -20,6 +20,33 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.1",
+    date: "2026-12-12",
+    summary: "Play several rounds in one session, and no student is left without a seat.",
+    changes: [
+      {
+        kind: "new",
+        text: "Start another round with the same teams and session code. After a round ends, change the settings (for example, turn on the extra order delay or show upstream backorders) and click \"Start round 2\". Students move to week 1 automatically.",
+      },
+      {
+        kind: "new",
+        text: "Results of earlier rounds stay available: pick a round on the results screen, and the data download includes every round.",
+      },
+      {
+        kind: "fixed",
+        text: "Students who arrive after every seat is taken are no longer turned away. They appear in a waiting list on your dashboard, and \"Seat waiting students\" fills robot seats first, then forms new teams.",
+      },
+      {
+        kind: "fixed",
+        text: "Students who joined in the moment the game was starting could be stuck on \"Assigning teams\". They are now seated automatically.",
+      },
+      {
+        kind: "improved",
+        text: "Students whose role you give to a robot now see a clear message, and can rejoin the waiting list by signing in again with the same name.",
+      },
+    ],
+  },
+  {
     version: "1.0",
     date: "2026-12-12",
     summary:

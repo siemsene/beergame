@@ -101,3 +101,21 @@ export const BEER_TEAM_NAMES: string[] = [
   "Foamy Galaxy",
   "Brewtiful Day",
 ];
+
+/** Picks an unused team name and records it in `used`. */
+export function pickTeamName(index: number, used: Set<string>): string {
+  const available = BEER_TEAM_NAMES.filter((name) => !used.has(name));
+  let chosen: string;
+  if (available.length > 0) chosen = available[Math.floor(Math.random() * available.length)];
+  else {
+    const base = BEER_TEAM_NAMES[index % BEER_TEAM_NAMES.length];
+    let suffix = 2;
+    chosen = `${base} ${suffix}`;
+    while (used.has(chosen)) {
+      suffix += 1;
+      chosen = `${base} ${suffix}`;
+    }
+  }
+  used.add(chosen);
+  return chosen;
+}

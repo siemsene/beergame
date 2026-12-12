@@ -17,7 +17,7 @@ async function ensurePlayerAuth() {
 }
 
 export interface JoinOrResumeResponse {
-  mode: "created" | "reconnected";
+  mode: "created" | "reconnected" | "waiting";
   playerId: string;
   role: string;
   sessionToken: string;

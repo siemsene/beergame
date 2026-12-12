@@ -117,3 +117,20 @@ export function createInitialTeamState(id: string, name: string): TeamState {
     humanCount: 0,
   };
 }
+
+/**
+ * Fresh week-1 state for a team starting another round: the same players keep
+ * the same roles (and robots stay robots), but all inventory, orders, history
+ * and costs start over.
+ */
+export function resetTeamForNewRound(team: TeamState): TeamState {
+  const fresh = createInitialTeamState(team.id, team.name);
+  for (const role of ROLES) {
+    const prev = team.stages[role];
+    fresh.stages[role].playerId = prev?.playerId ?? null;
+    fresh.stages[role].playerName = prev?.playerName ?? null;
+    fresh.stages[role].isRobot = prev?.isRobot ?? true;
+  }
+  fresh.humanCount = ROLES.filter((role) => !fresh.stages[role].isRobot).length;
+  return fresh;
+}

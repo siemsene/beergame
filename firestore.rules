@@ -81,6 +81,15 @@ service cloud.firestore {
         allow create, update, delete: if canAccessOwnedGame(gameDoc(gameId).data);
       }
 
+      // Results of earlier rounds, archived when the host starts another round.
+      match /rounds/{roundId} {
+        allow read, write: if canAccessOwnedGame(gameDoc(gameId).data);
+
+        match /teams/{teamId} {
+          allow read, write: if canAccessOwnedGame(gameDoc(gameId).data);
+        }
+      }
+
       match /playerNames/{nameId} {
         allow get, list: if canAccessOwnedGame(gameDoc(gameId).data);
         allow create, update, delete: if canAccessOwnedGame(gameDoc(gameId).data);

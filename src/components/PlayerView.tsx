@@ -24,6 +24,8 @@ interface PlayerData {
   role: Role | null;
   isRobot: boolean;
   teamName?: string | null;
+  /** The host gave this player's seat to a robot. */
+  removedByHost: boolean;
 }
 
 type GameSessionStatus = "lobby" | "in_progress" | "ended";
@@ -38,6 +40,7 @@ const PlayerView: React.FC = () => {
   const playerId = storedSession.playerId;
   const [gameStatus, setGameStatus] = useState<GameSessionStatus | null>(null);
   const [config, setConfig] = useState<GameConfig | null>(null);
+  const [round, setRound] = useState(1);
   const [player, setPlayer] = useState<PlayerData | null>(null);
   const [team, setTeam] = useState<TeamState | null>(null);
   const [error, setError] = useState<string | null>(
@@ -63,6 +66,7 @@ const PlayerView: React.FC = () => {
       const data = snap.data() as Record<string, unknown>;
       setGameStatus(toGameStatus(data.status));
       setConfig(isGameConfig(data.config) ? data.config : null);
+      setRound(typeof data.round === "number" && data.round >= 1 ? data.round : 1);
     });
     return unsub;
   }, [gameCode]);
@@ -84,6 +88,7 @@ const PlayerView: React.FC = () => {
         role: toRole(d.role),
         isRobot: d.isRobot === true,
         teamName: typeof d.teamName === "string" ? d.teamName : null,
+        removedByHost: Boolean(d.removedAt),
       };
       setPlayer(p);
       if (p.role) {
@@ -207,11 +212,24 @@ const PlayerView: React.FC = () => {
         className="pv-waiting-screen"
         style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9)), url(${waitingBg})` }}
       >
-        <h2>Assigning teams…</h2>
-        <p>
-          The host has started the game. You will be placed into a team and role
-          in a moment.
-        </p>
+        {player.removedByHost ? (
+          <>
+            <h2>You are not on a team right now</h2>
+            <p>
+              Your instructor gave your role to a robot player. If you want to keep
+              playing, ask your instructor, then sign in again with the same name.
+            </p>
+          </>
+        ) : (
+          <>
+            <h2>Waiting for a seat…</h2>
+            <p>
+              Hi <strong>{player.name}</strong>, the game has already started. Your
+              instructor will place you on a team shortly. Keep this page open;
+              it will switch to your team automatically.
+            </p>
+          </>
+        )}
       </div>
     );
   }
@@ -219,7 +237,7 @@ const PlayerView: React.FC = () => {
   if (isGameOverForPlayer) {
     return (
       <div className="pv-game-over">
-        <h2>Game over</h2>
+        <h2>{round > 1 ? `Round ${round} over` : "Game over"}</h2>
         <p>
           Thank you for playing, <strong>{player.name}</strong>.
         </p>
@@ -244,7 +262,10 @@ const PlayerView: React.FC = () => {
             </div>
           </>
         )}
-        <p style={{ marginTop: "1rem" }}>You can now return to the home screen.</p>
+        <p style={{ marginTop: "1rem" }}>
+          If your instructor starts another round, keep this page open: it will
+          switch to the new round automatically.
+        </p>
       </div>
     );
   }
@@ -259,6 +280,8 @@ const PlayerView: React.FC = () => {
 
   return (
     <PlayerBoard
+      // Remount for each round so no animation state carries over from the last one.
+      key={round}
       team={team}
       role={myRole}
       playerName={player.name}
