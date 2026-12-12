@@ -88,7 +88,10 @@ Functions require these secrets:
 - `RESEND_API_KEY` (a [Resend](https://resend.com) API key with sending access)
 - `MAIL_FROM` (an address on a domain verified in Resend, e.g. `Beer Game <noreply@yourdomain.com>`)
 - `ADMIN_EMAIL` (your admin login email)
-- `APP_BASE_URL` (example: `https://your-project-id.web.app`)
+- `APP_BASE_URL` (example: `https://your-project-id.web.app`). If this is a custom
+  domain (e.g. `https://beergame.example.org`), add that domain under Firebase
+  Console → Authentication → Settings → Authorized domains, or creating
+  verification links fails with `auth/unauthorized-continue-uri`.
 
 All emails go through Resend: the verification email (the server creates the
 Firebase verification link and sends it in a branded message, instead of
