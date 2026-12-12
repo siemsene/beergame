@@ -25,7 +25,7 @@ export interface JoinOrResumeResponse {
 
 const submitInstructorApplicationFn = httpsCallable<
   { name: string; institution: string; country: string },
-  { status: string; role: string }
+  { status: string; role: string; verificationEmailSent?: boolean }
 >(functions, "submitInstructorApplication");
 
 const ensureAdminProfileFn = httpsCallable<
@@ -37,6 +37,16 @@ const syncEmailVerifiedFn = httpsCallable<
   Record<string, never>,
   { emailVerified: boolean }
 >(functions, "syncEmailVerified");
+
+const requestVerificationEmailFn = httpsCallable<
+  Record<string, never>,
+  { alreadyVerified: boolean; sent: boolean }
+>(functions, "requestVerificationEmail");
+
+const adminNudgeInstructorFn = httpsCallable<
+  { instructorUid: string },
+  { alreadyVerified: boolean; sent: boolean }
+>(functions, "adminNudgeInstructor");
 
 const adminReviewInstructorFn = httpsCallable<
   { instructorUid: string; decision: "approve" | "reject" },
@@ -96,6 +106,14 @@ export async function ensureAdminProfile() {
 
 export async function syncEmailVerified() {
   return unwrap(await syncEmailVerifiedFn({}));
+}
+
+export async function requestVerificationEmail() {
+  return unwrap(await requestVerificationEmailFn({}));
+}
+
+export async function adminNudgeInstructor(input: { instructorUid: string }) {
+  return unwrap(await adminNudgeInstructorFn(input));
 }
 
 export async function adminReviewInstructor(input: {

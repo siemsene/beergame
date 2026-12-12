@@ -12,10 +12,14 @@ admin.initializeApp();
 const db = admin.firestore();
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
-const SMTP2GO_API_KEY = defineSecret("SMTP2GO_API_KEY");
+const RESEND_API_KEY = defineSecret("RESEND_API_KEY");
 const MAIL_FROM = defineSecret("MAIL_FROM");
 const ADMIN_EMAIL = defineSecret("ADMIN_EMAIL");
 const APP_BASE_URL = defineSecret("APP_BASE_URL");
+const EMAIL_SECRETS = [RESEND_API_KEY, MAIL_FROM, APP_BASE_URL];
+
+/** Minimum time between admin nudges to the same applicant. */
+const NUDGE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 type UserRole = "admin" | "instructor";
 type InstructorStatus = "pending" | "approved" | "rejected" | "revoked";
@@ -30,6 +34,9 @@ interface InstructorDoc {
   role: UserRole;
   status: InstructorStatus;
   emailVerified?: boolean;
+  verificationEmailSentAt?: admin.firestore.Timestamp;
+  lastNudgedAt?: admin.firestore.Timestamp;
+  nudgeCount?: number;
   reviewedBy: string | null;
   reviewedAt: admin.firestore.Timestamp | null;
   createdAt: admin.firestore.Timestamp;
@@ -202,61 +209,68 @@ async function reserveEmailQuota(): Promise<boolean> {
   });
 }
 
-async function sendEmail(params: {
+interface EmailMessage {
   to: string[];
   subject: string;
   text: string;
   html: string;
-}) {
-  const apiKey = SMTP2GO_API_KEY.value();
+}
+
+/**
+ * Sends via Resend (https://resend.com/docs/api-reference/emails/send-email).
+ * Returns false when the email was skipped (not configured / over quota);
+ * throws when Resend rejects it.
+ */
+async function sendEmail(message: EmailMessage): Promise<boolean> {
+  const apiKey = RESEND_API_KEY.value();
   const sender = MAIL_FROM.value();
   if (!apiKey || !sender) {
-    logger.warn("SMTP2GO secrets are not configured; skipping email", {
-      to: params.to,
-      subject: params.subject,
+    logger.warn("Email secrets are not configured; skipping email", {
+      to: message.to,
+      subject: message.subject,
     });
-    return;
+    return false;
   }
 
   const allowed = await reserveEmailQuota();
   if (!allowed) {
     logger.warn("Daily email quota exceeded; dropping send.", {
       cap: EMAIL_DAILY_CAP,
-      to: params.to,
-      subject: params.subject,
+      to: message.to,
+      subject: message.subject,
     });
-    return;
+    return false;
   }
 
-  const resp = await fetch("https://api.smtp2go.com/v3/email/send", {
+  const resp = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
+      Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      api_key: apiKey,
-      to: params.to,
-      sender,
-      subject: params.subject,
-      text_body: params.text,
-      html_body: params.html,
+      from: sender,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
     }),
   });
 
   if (!resp.ok) {
     const body = await resp.text();
-    logger.error("SMTP2GO delivery failed", { status: resp.status, body });
-    throw new HttpsError("internal", "Failed to send email notification.");
+    logger.error("Resend delivery failed", { status: resp.status, body, subject: message.subject });
+    throw new HttpsError("internal", "Failed to send email.");
   }
+  return true;
 }
 
 /** Sends an email but never throws: notification failures must not fail the caller's action. */
-async function trySendEmail(params: Parameters<typeof sendEmail>[0]): Promise<boolean> {
+async function trySendEmail(message: EmailMessage): Promise<boolean> {
   try {
-    await sendEmail(params);
-    return true;
+    return await sendEmail(message);
   } catch (err) {
-    logger.error("Email send failed", { to: params.to, subject: params.subject, err });
+    logger.error("Email send failed", { to: message.to, subject: message.subject, err });
     return false;
   }
 }
@@ -270,29 +284,152 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-async function notifyAdminOfApplication(profile: {
-  name: string;
-  email: string;
-  institution: string;
-  country: string;
-}) {
-  const appUrl = APP_BASE_URL.value();
-  const emailText = [
-    "New Beer Game instructor application received (email verified).",
-    `Name: ${profile.name}`,
-    `Email: ${profile.email}`,
-    `Institution: ${profile.institution}`,
-    `Country: ${profile.country}`,
+/**
+ * Builds a plain, mobile-friendly HTML email plus a matching text version.
+ * Paragraphs are plain text (escaped here); the button is optional.
+ */
+function renderEmail(content: {
+  heading: string;
+  paragraphs: string[];
+  button?: { label: string; url: string };
+  footnote?: string;
+}): { html: string; text: string } {
+  const paragraphHtml = content.paragraphs
+    .map(
+      (p) =>
+        `<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1f2933;">${escapeHtml(p).replace(/\n/g, "<br />")}</p>`
+    )
+    .join("");
+  const buttonHtml = content.button
+    ? `<p style="margin:24px 0;"><a href="${escapeHtml(content.button.url)}" style="display:inline-block;background:#b45309;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:6px;">${escapeHtml(content.button.label)}</a></p>
+<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#52606d;">If the button does not work, copy this link into your browser:<br /><a href="${escapeHtml(content.button.url)}" style="color:#b45309;word-break:break-all;">${escapeHtml(content.button.url)}</a></p>`
+    : "";
+  const footnoteHtml = content.footnote
+    ? `<p style="margin:24px 0 0;font-size:12px;line-height:1.5;color:#7b8794;">${escapeHtml(content.footnote)}</p>`
+    : "";
+
+  const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f5f2ec;">
+<div style="max-width:560px;margin:0 auto;padding:32px 24px;font-family:Arial,Helvetica,sans-serif;">
+<div style="background:#ffffff;border-radius:10px;padding:28px 28px 20px;">
+<p style="margin:0 0 4px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#b45309;font-weight:700;">The Beer Game</p>
+<h1 style="margin:0 0 20px;font-size:21px;line-height:1.3;color:#1f2933;">${escapeHtml(content.heading)}</h1>
+${paragraphHtml}${buttonHtml}${footnoteHtml}
+</div></div></body></html>`;
+
+  const text = [
+    content.heading,
     "",
-    `Review in app: ${appUrl}`,
-  ].join("\n");
+    ...content.paragraphs.flatMap((p) => [p, ""]),
+    ...(content.button ? [`${content.button.label}: ${content.button.url}`, ""] : []),
+    ...(content.footnote ? [content.footnote] : []),
+  ]
+    .join("\n")
+    .trim();
+
+  return { html, text };
+}
+
+async function notifyAdminOfApplication(
+  profile: { name: string; email: string; institution: string; country: string },
+  stage: "submitted-unverified" | "submitted-verified" | "verified"
+) {
+  const subjects = {
+    "submitted-unverified": "New instructor application (email not yet verified)",
+    "submitted-verified": "New instructor application, ready for review",
+    verified: "Instructor applicant verified their email, ready for review",
+  } as const;
+  const intros = {
+    "submitted-unverified":
+      "A new instructor application was submitted. The applicant has not verified their email yet, so it cannot be approved until they do. You can nudge them from the admin dashboard if it takes a while.",
+    "submitted-verified": "A new instructor application was submitted and is ready for your review.",
+    verified: "An applicant just verified their email. Their application is ready for your review.",
+  } as const;
+
+  const { html, text } = renderEmail({
+    heading: subjects[stage],
+    paragraphs: [
+      intros[stage],
+      `Name: ${profile.name}\nEmail: ${profile.email}\nInstitution: ${profile.institution}\nCountry: ${profile.country}`,
+    ],
+    button: { label: "Open admin dashboard", url: APP_BASE_URL.value() },
+  });
 
   await trySendEmail({
     to: [ADMIN_EMAIL.value()],
-    subject: "Beer Game: New instructor application",
-    text: emailText,
-    html: `<p>${escapeHtml(emailText).replace(/\n/g, "<br />")}</p>`,
+    subject: `Beer Game: ${subjects[stage]}`,
+    text,
+    html,
   });
+}
+
+/**
+ * Generates a Firebase email-verification link and sends it through Resend,
+ * instead of Firebase's built-in sender (which often lands in spam).
+ */
+async function sendVerificationEmail(
+  user: admin.auth.UserRecord,
+  variant: "initial" | "resend" | "nudge"
+): Promise<boolean> {
+  if (!user.email || user.emailVerified) {
+    return false;
+  }
+  const appUrl = APP_BASE_URL.value();
+  const link = await admin.auth().generateEmailVerificationLink(user.email, { url: appUrl });
+
+  const copy = {
+    initial: {
+      subject: "Verify your email for The Beer Game",
+      heading: "Please verify your email address",
+      paragraphs: [
+        "Thanks for applying for instructor access to The Beer Game.",
+        "Please confirm your email address by clicking the button below. Your application is reviewed once your email is verified.",
+      ],
+    },
+    resend: {
+      subject: "Your Beer Game verification link",
+      heading: "Here is your new verification link",
+      paragraphs: [
+        "You asked for a new link to verify your email address for The Beer Game. Older links no longer work.",
+      ],
+    },
+    nudge: {
+      subject: "Reminder: verify your email to finish your Beer Game application",
+      heading: "Your instructor application is waiting",
+      paragraphs: [
+        "You applied for instructor access to The Beer Game, but your email address has not been verified yet, so the application cannot be approved.",
+        "The original email may have landed in your spam folder. Please click the button below to verify; it only takes a second.",
+      ],
+    },
+  }[variant];
+
+  const { html, text } = renderEmail({
+    heading: copy.heading,
+    paragraphs: copy.paragraphs,
+    button: { label: "Verify my email", url: link },
+    footnote: "If you did not apply for instructor access to The Beer Game, you can ignore this email.",
+  });
+
+  const sent = await sendEmail({ to: [user.email], subject: copy.subject, text, html });
+  if (sent) {
+    const profileRef = db.collection("instructors").doc(user.uid);
+    // Only annotate an existing profile; never create a stub profile here.
+    if ((await profileRef.get()).exists) {
+      await profileRef.update({ verificationEmailSentAt: admin.firestore.FieldValue.serverTimestamp() });
+    }
+  }
+  return sent;
+}
+
+async function trySendVerificationEmail(
+  user: admin.auth.UserRecord,
+  variant: "initial" | "resend" | "nudge"
+): Promise<boolean> {
+  try {
+    return await sendVerificationEmail(user, variant);
+  } catch (err) {
+    logger.error("Verification email failed", { uid: user.uid, variant, err });
+    return false;
+  }
 }
 
 function isAdminEmailUser(user: admin.auth.UserRecord): boolean {
@@ -364,7 +501,7 @@ export const ensureAdminProfile = onCall(
 );
 
 export const submitInstructorApplication = onCall(
-  { enforceAppCheck: true, maxInstances: 100, secrets: [ADMIN_EMAIL, SMTP2GO_API_KEY, MAIL_FROM, APP_BASE_URL] },
+  { enforceAppCheck: true, maxInstances: 100, secrets: [ADMIN_EMAIL, ...EMAIL_SECRETS] },
   async (request) => {
     const uid = requireAuthUid(request);
     await enforceRateLimit(uid, "submitInstructorApplication", 5, 300);
@@ -431,18 +568,23 @@ export const submitInstructorApplication = onCall(
 
     await setAuthClaims(uid, role, status);
 
-    // If the email is already verified (e.g. completing an application after
-    // verifying), syncEmailVerified will not send the notification, so send it now.
-    if (!isAdmin && emailVerified) {
-      await notifyAdminOfApplication({ name, email: user.email, institution, country });
+    let verificationEmailSent = false;
+    if (!isAdmin) {
+      if (!emailVerified) {
+        verificationEmailSent = await trySendVerificationEmail(user, "initial");
+      }
+      await notifyAdminOfApplication(
+        { name, email: user.email, institution, country },
+        emailVerified ? "submitted-verified" : "submitted-unverified"
+      );
     }
 
-    return { status, role };
+    return { status, role, verificationEmailSent };
   }
 );
 
 export const syncEmailVerified = onCall(
-  { enforceAppCheck: true, maxInstances: 100, secrets: [ADMIN_EMAIL, SMTP2GO_API_KEY, MAIL_FROM, APP_BASE_URL] },
+  { enforceAppCheck: true, maxInstances: 100, secrets: [ADMIN_EMAIL, ...EMAIL_SECRETS] },
   async (request) => {
     const uid = requireAuthUid(request);
     // Read the Auth record rather than the ID token: the token's
@@ -466,15 +608,86 @@ export const syncEmailVerified = onCall(
     await profileRef.set({ emailVerified: true }, { merge: true });
 
     if (profile.role === "instructor" && profile.status === "pending") {
-      await notifyAdminOfApplication(profile);
+      await notifyAdminOfApplication(profile, "verified");
     }
 
     return { emailVerified: true };
   }
 );
 
+/** Applicant asks for a fresh verification link (replaces Firebase's built-in resend). */
+export const requestVerificationEmail = onCall(
+  { enforceAppCheck: true, maxInstances: 100, secrets: EMAIL_SECRETS },
+  async (request) => {
+    const uid = requireAuthUid(request);
+    await enforceRateLimit(uid, "requestVerificationEmail", 3, 600);
+    const user = await admin.auth().getUser(uid);
+    if (user.emailVerified) {
+      return { alreadyVerified: true, sent: false };
+    }
+    const sent = await sendVerificationEmail(user, "resend");
+    if (!sent) {
+      throw new HttpsError("unavailable", "Email could not be sent right now. Please try again later.");
+    }
+    return { alreadyVerified: false, sent: true };
+  }
+);
+
+/** Admin re-sends a verification link to a pending applicant, with a reminder message. */
+export const adminNudgeInstructor = onCall(
+  { enforceAppCheck: true, maxInstances: 100, secrets: EMAIL_SECRETS },
+  async (request) => {
+    const reviewerUid = requireAuthUid(request);
+    await requireAdmin(reviewerUid);
+
+    const instructorUid =
+      typeof request.data?.instructorUid === "string" ? request.data.instructorUid.trim() : "";
+    if (!instructorUid) {
+      throw new HttpsError("invalid-argument", "instructorUid is required.");
+    }
+
+    const instructorRef = db.collection("instructors").doc(instructorUid);
+    const instructorSnap = await instructorRef.get();
+    if (!instructorSnap.exists) {
+      throw new HttpsError("not-found", "Instructor profile not found.");
+    }
+    const instructorData = instructorSnap.data() as InstructorDoc;
+    if (instructorData.status !== "pending") {
+      throw new HttpsError("failed-precondition", "Only pending applicants can be nudged.");
+    }
+
+    const lastNudged = instructorData.lastNudgedAt?.toMillis() ?? 0;
+    if (Date.now() - lastNudged < NUDGE_COOLDOWN_MS) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This applicant was already nudged in the last 24 hours. Please wait before nudging again."
+      );
+    }
+
+    const user = await admin.auth().getUser(instructorUid);
+    if (user.emailVerified) {
+      // Auth is ahead of the profile; fix the profile so they show as approvable.
+      await instructorRef.set({ emailVerified: true }, { merge: true });
+      return { alreadyVerified: true, sent: false };
+    }
+
+    const sent = await sendVerificationEmail(user, "nudge");
+    if (!sent) {
+      throw new HttpsError("unavailable", "The reminder email could not be sent. Check the function logs.");
+    }
+    await instructorRef.set(
+      {
+        lastNudgedAt: admin.firestore.FieldValue.serverTimestamp(),
+        nudgeCount: admin.firestore.FieldValue.increment(1),
+      },
+      { merge: true }
+    );
+    return { alreadyVerified: false, sent: true };
+  }
+);
+
 export const adminReviewInstructor = onCall(
-  { enforceAppCheck: true, maxInstances: 100, secrets: [SMTP2GO_API_KEY, MAIL_FROM, APP_BASE_URL] },
+  { enforceAppCheck: true, maxInstances: 100, secrets: EMAIL_SECRETS },
   async (request) => {
     const reviewerUid = requireAuthUid(request);
     await requireAdmin(reviewerUid);
@@ -534,18 +747,36 @@ export const adminReviewInstructor = onCall(
     }
 
     const appUrl = APP_BASE_URL.value();
-    const verdict = decision === "approve" ? "approved" : "rejected";
+    const greeting = instructorData.name ? `Hello ${instructorData.name},` : "Hello,";
+    const email =
+      decision === "approve"
+        ? {
+            subject: "Your Beer Game instructor access is approved",
+            ...renderEmail({
+              heading: "You're approved: welcome to The Beer Game",
+              paragraphs: [
+                greeting,
+                "Your instructor application has been approved. You can now sign in, create sessions and run the game with your students.",
+              ],
+              button: { label: "Sign in and create a session", url: appUrl },
+            }),
+          }
+        : {
+            subject: "Your Beer Game instructor application",
+            ...renderEmail({
+              heading: "About your instructor application",
+              paragraphs: [
+                greeting,
+                "Thank you for your interest in The Beer Game. Unfortunately, your instructor application was not approved.",
+                "If you think this is a mistake, simply reply to this email.",
+              ],
+            }),
+          };
     const emailSent = await trySendEmail({
       to: [instructorData.email],
-      subject: `Beer Game instructor application ${verdict}`,
-      text:
-        verdict === "approved"
-          ? `Your instructor access has been approved. You can now sign in at ${appUrl}.`
-          : "Your instructor access request was not approved.",
-      html:
-        verdict === "approved"
-          ? `<p>Your instructor access has been approved. You can now sign in at <a href="${appUrl}">${appUrl}</a>.</p>`
-          : "<p>Your instructor access request was not approved.</p>",
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
     });
 
     return { status: nextStatus, emailSent };
@@ -553,7 +784,7 @@ export const adminReviewInstructor = onCall(
 );
 
 export const adminRevokeInstructor = onCall(
-  { enforceAppCheck: true, maxInstances: 100, secrets: [SMTP2GO_API_KEY, MAIL_FROM] },
+  { enforceAppCheck: true, maxInstances: 100, secrets: EMAIL_SECRETS },
   async (request) => {
     const reviewerUid = requireAuthUid(request);
     await requireAdmin(reviewerUid);
@@ -587,11 +818,18 @@ export const adminRevokeInstructor = onCall(
     await admin.auth().updateUser(instructorUid, { disabled: true });
     await setAuthClaims(instructorUid, "instructor", "revoked");
 
+    const revokedEmail = renderEmail({
+      heading: "Your instructor access has been revoked",
+      paragraphs: [
+        "Your instructor access to The Beer Game has been revoked by the administrator.",
+        "If you think this is a mistake, simply reply to this email.",
+      ],
+    });
     const emailSent = await trySendEmail({
       to: [instructorData.email],
       subject: "Beer Game instructor access revoked",
-      text: "Your instructor access has been revoked by the administrator.",
-      html: "<p>Your instructor access has been revoked by the administrator.</p>",
+      text: revokedEmail.text,
+      html: revokedEmail.html,
     });
 
     return { status: "revoked", emailSent };

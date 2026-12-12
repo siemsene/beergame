@@ -10,6 +10,9 @@ export interface InstructorProfile {
   role: UserRole;
   status: InstructorStatus;
   emailVerified?: boolean;
+  verificationEmailSentAt?: unknown;
+  lastNudgedAt?: unknown;
+  nudgeCount?: number;
   createdAt?: unknown;
   reviewedAt?: unknown;
   reviewedBy?: string | null;

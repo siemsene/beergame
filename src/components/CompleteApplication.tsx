@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { User, sendEmailVerification, signOut } from "firebase/auth";
+import { User, signOut } from "firebase/auth";
 import { auth } from "../firebase";
 import { submitInstructorApplication } from "../api";
 import { describeFirebaseError } from "../utils/firebaseErrors";
@@ -33,18 +33,12 @@ const CompleteApplication: React.FC<CompleteApplicationProps> = ({ user, draft, 
     setError(null);
     setLoading(true);
     try {
+      // The server also sends the verification email if needed.
       await submitInstructorApplication({
         name: name.trim(),
         institution: institution.trim(),
         country: country.trim(),
       });
-      if (!user.emailVerified) {
-        try {
-          await sendEmailVerification(user);
-        } catch (verifyErr) {
-          console.error("sendEmailVerification failed", verifyErr);
-        }
-      }
       // The profile snapshot in App takes over from here.
     } catch (err) {
       console.error("submitInstructorApplication failed", err);

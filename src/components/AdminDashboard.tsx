@@ -1,11 +1,59 @@
 import React, { useMemo, useState } from "react";
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "../firebase";
-import { adminDeleteInstructor, adminReviewInstructor, adminRevokeInstructor } from "../api";
+import {
+  adminDeleteInstructor,
+  adminNudgeInstructor,
+  adminReviewInstructor,
+  adminRevokeInstructor,
+} from "../api";
 import { InstructorProfile, InstructorStatus } from "../types/auth";
 import { describeFirebaseError } from "../utils/firebaseErrors";
+import { downloadCsv, toIsoString } from "../utils/csv";
 
 const DIRECTORY_LIMIT = 500;
+/** Must match NUDGE_COOLDOWN_MS in functions/src/index.ts. */
+const NUDGE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function timestampMillis(value: unknown): number | null {
+  const iso = toIsoString(value);
+  return iso ? Date.parse(iso) : null;
+}
+
+function exportInstructorsCsv(rows: InstructorRow[]) {
+  const header = [
+    "name",
+    "email",
+    "institution",
+    "country",
+    "role",
+    "status",
+    "email_verified",
+    "sessions_created",
+    "players_joined",
+    "applied_at",
+    "reviewed_at",
+    "last_nudged_at",
+    "uid",
+  ];
+  const body = rows.map((r) => [
+    r.name,
+    r.email,
+    r.institution,
+    r.country,
+    r.role,
+    r.status,
+    r.emailVerified === false ? "no" : "yes",
+    r.sessionsCreatedCount ?? 0,
+    r.playersJoinedCount ?? 0,
+    toIsoString(r.createdAt),
+    toIsoString(r.reviewedAt),
+    toIsoString(r.lastNudgedAt),
+    r.uid,
+  ]);
+  const today = new Date().toISOString().slice(0, 10);
+  downloadCsv([header, ...body], `beergame-instructors-${today}.csv`);
+}
 
 interface InstructorRow extends InstructorProfile {
   uid: string;
@@ -25,6 +73,15 @@ const AdminDashboard: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<DirectoryFilter>("all");
   const [sortKey, setSortKey] = useState<DirectorySortKey>("sessions");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
+  const alertRef = React.useRef<HTMLDivElement>(null);
+
+  // Results of approve/reject/revoke/delete can be triggered far down the
+  // directory table, so bring the message into view whenever it changes.
+  React.useEffect(() => {
+    if (alert) {
+      alertRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [alert]);
 
   React.useEffect(() => {
     const q = query(collection(db, "instructors"), orderBy("createdAt", "desc"), limit(DIRECTORY_LIMIT));
@@ -82,6 +139,25 @@ const AdminDashboard: React.FC = () => {
         tone: "error",
         message: describeFirebaseError(err, "Unable to update application status."),
       });
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const onNudge = async (row: InstructorRow) => {
+    setBusyUid(row.uid);
+    setAlert(null);
+    try {
+      const result = await adminNudgeInstructor({ instructorUid: row.uid });
+      setAlert({
+        tone: "success",
+        message: result.alreadyVerified
+          ? `${row.name} has actually verified their email already. You can approve them now.`
+          : `Reminder with a fresh verification link sent to ${row.email}.`,
+      });
+    } catch (err) {
+      console.error("adminNudgeInstructor failed", err);
+      setAlert({ tone: "error", message: describeFirebaseError(err, "Unable to send the reminder.") });
     } finally {
       setBusyUid(null);
     }
@@ -208,6 +284,14 @@ const AdminDashboard: React.FC = () => {
         </div>
       </section>
 
+      <div aria-live="polite" ref={alertRef}>
+        {alert && (
+          <div className={`alert ${alert.tone === "error" ? "alert-error" : "alert-success"}`}>
+            {alert.message}
+          </div>
+        )}
+      </div>
+
       <section className="panel">
         <div className="section-header">
           <div>
@@ -230,6 +314,13 @@ const AdminDashboard: React.FC = () => {
                     <span className="chip chip-pending">email not verified</span>{" "}
                     Approving re-checks verification and only succeeds once the applicant has
                     clicked their verification link.
+                    {row.lastNudgedAt != null && (
+                      <>
+                        {" "}
+                        Last nudged: {formatUnknownDate(row.lastNudgedAt) ?? "unknown"}
+                        {row.nudgeCount ? ` (${row.nudgeCount}×)` : ""}.
+                      </>
+                    )}
                   </p>
                 )}
                 <p className="item-card-meta">
@@ -255,6 +346,13 @@ const AdminDashboard: React.FC = () => {
                   >
                     Reject
                   </button>
+                  {row.emailVerified === false && (
+                    <NudgeButton
+                      row={row}
+                      busy={busyUid === row.uid}
+                      onNudge={() => onNudge(row)}
+                    />
+                  )}
                 </div>
                 {busyUid === row.uid && (
                   <p className="item-card-meta spacer-top-sm">
@@ -273,6 +371,15 @@ const AdminDashboard: React.FC = () => {
             <h3>Instructor Directory</h3>
             <p>Search by profile details and sort by usage metrics.</p>
           </div>
+          <button
+            type="button"
+            className="btn-subtle"
+            disabled={rows.length === 0}
+            onClick={() => exportInstructorsCsv(rows)}
+            title="Download every instructor profile (ignores the filters below)"
+          >
+            Download CSV ({rows.length})
+          </button>
         </div>
 
         <div className="toolbar">
@@ -415,15 +522,33 @@ const AdminDashboard: React.FC = () => {
           </div>
         )}
       </section>
-
-      <div aria-live="polite">
-        {alert && (
-          <div className={`alert ${alert.tone === "error" ? "alert-error" : "alert-success"}`}>
-            {alert.message}
-          </div>
-        )}
-      </div>
     </div>
+  );
+};
+
+const NudgeButton: React.FC<{ row: InstructorRow; busy: boolean; onNudge: () => void }> = ({
+  row,
+  busy,
+  onNudge,
+}) => {
+  const last = timestampMillis(row.lastNudgedAt);
+  // Read the clock once per mount; the snapshot re-renders the card after a nudge.
+  const [now] = useState(() => Date.now());
+  const coolingDown = last !== null && now - last < NUDGE_COOLDOWN_MS;
+  return (
+    <button
+      type="button"
+      className="btn-subtle"
+      disabled={busy || coolingDown}
+      onClick={onNudge}
+      title={
+        coolingDown
+          ? "Already nudged in the last 24 hours"
+          : "Email a reminder with a fresh verification link"
+      }
+    >
+      {coolingDown ? "Nudged" : "Nudge to verify"}
+    </button>
   );
 };
 

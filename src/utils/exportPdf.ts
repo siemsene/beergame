@@ -1,12 +1,15 @@
-import html2canvas from "html2canvas";
-import jsPDF from "jspdf";
-
 interface ExportElementToPdfInput {
   element: HTMLElement;
   fileName: string;
 }
 
 export async function exportElementToPdf(input: ExportElementToPdfInput): Promise<void> {
+  // Loaded on demand: these libraries are large and only needed when exporting.
+  const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+    import("html2canvas"),
+    import("jspdf"),
+  ]);
+
   const canvas = await html2canvas(input.element, {
     scale: 2,
     useCORS: true,

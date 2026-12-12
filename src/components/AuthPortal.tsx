@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
 } from "firebase/auth";
@@ -77,14 +76,10 @@ const AuthPortal: React.FC<AuthPortalProps> = ({
     let accountCreated = false;
     onRegistrationStart?.(draft);
     try {
-      const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      await createUserWithEmailAndPassword(auth, email.trim(), password);
       accountCreated = true;
+      // The server sends the verification email as part of the application.
       await submitInstructorApplication(draft);
-      try {
-        await sendEmailVerification(credential.user);
-      } catch (verifyErr) {
-        console.error("sendEmailVerification failed", verifyErr);
-      }
       onRegistrationFinished?.(null);
       setMessage(
         "Application submitted. We've sent a verification link to your email — please verify it before your application can be reviewed."

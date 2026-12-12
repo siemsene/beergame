@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { EndgameLeaderboardRow, TeamRoleStdDevRow } from "../logic/endgameAnalytics";
 import { ROLES, TeamState } from "../logic/gameModel";
+import { downloadBlob, toCsv, toIsoString } from "./csv";
 
 interface SessionCsvExportInput {
   gameCode: string;
@@ -9,45 +10,6 @@ interface SessionCsvExportInput {
   players: Array<{ id: string; data: Record<string, unknown> }>;
   leaderboardRows: EndgameLeaderboardRow[];
   stdDevRows: TeamRoleStdDevRow[];
-}
-
-function normalizeCell(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
-
-function hardenFormulaInjection(value: string): string {
-  return /^[=+\-@]/.test(value) ? `'${value}` : value;
-}
-
-function escapeCsv(value: unknown): string {
-  const normalized = hardenFormulaInjection(normalizeCell(value));
-  return `"${normalized.replace(/"/g, "\"\"")}"`;
-}
-
-function toCsv(rows: unknown[][]): string {
-  return rows.map((row) => row.map((cell) => escapeCsv(cell)).join(",")).join("\n");
-}
-
-function toIsoString(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const maybeTimestamp = value as {
-    toDate?: () => Date;
-    toMillis?: () => number;
-    seconds?: number;
-  };
-  if (typeof maybeTimestamp.toDate === "function") {
-    return maybeTimestamp.toDate().toISOString();
-  }
-  if (typeof maybeTimestamp.toMillis === "function") {
-    return new Date(maybeTimestamp.toMillis()).toISOString();
-  }
-  if (typeof maybeTimestamp.seconds === "number") {
-    return new Date(maybeTimestamp.seconds * 1000).toISOString();
-  }
-  return "";
 }
 
 function buildSessionCsv(input: SessionCsvExportInput): string {
@@ -215,12 +177,5 @@ export function downloadSessionCsvBundle(input: SessionCsvExportInput): void {
   const blobBytes = new Uint8Array(zipBytes.byteLength);
   blobBytes.set(zipBytes);
   const blob = new Blob([blobBytes], { type: "application/zip" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `${input.gameCode}-session-data.zip`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, `${input.gameCode}-session-data.zip`);
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { User, onAuthStateChanged, sendEmailVerification, signOut } from "firebase/auth";
+import { User, onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import HostLobby from "./components/HostLobby";
 import PlayerJoin from "./components/PlayerJoin";
@@ -9,7 +9,7 @@ import AdminDashboard from "./components/AdminDashboard";
 import CompleteApplication, { ApplicationDraft } from "./components/CompleteApplication";
 import titleBg from "./beergametitle.webp";
 import { auth, db } from "./firebase";
-import { ensureAdminProfile, syncEmailVerified } from "./api";
+import { ensureAdminProfile, requestVerificationEmail, syncEmailVerified } from "./api";
 import { InstructorProfile } from "./types/auth";
 import { describeFirebaseError } from "./utils/firebaseErrors";
 
@@ -154,7 +154,11 @@ const App: React.FC = () => {
     setVerifyError(null);
     setVerifyMessage(null);
     try {
-      await sendEmailVerification(auth.currentUser);
+      const result = await requestVerificationEmail();
+      if (result.alreadyVerified) {
+        setVerifyMessage("Your email is already verified. Click “I've verified my email” to continue.");
+        return;
+      }
       setVerifyMessage("Verification email resent. Check your inbox (and spam folder).");
     } catch (err) {
       console.error("resend verification failed", err);

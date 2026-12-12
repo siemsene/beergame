@@ -9,7 +9,11 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "build:functions": "npm run build --prefix functions",
+    "check": "npm run lint && npm run build && npm run build:functions",
+    "deploy": "npm run check && firebase deploy --only functions,hosting",
+    "deploy:hosting": "npm run check && firebase deploy --only hosting"
   },
   "dependencies": {
     "fflate": "^0.8.2",

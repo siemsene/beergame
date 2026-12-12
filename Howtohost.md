@@ -12,11 +12,11 @@ If you only deploy Hosting, the app will not work correctly.
 ## 1. Prerequisites
 
 - Google account
-- Node.js **22** or newer (`node -v`)
+- Node.js **24** or newer (`node -v`)
 - npm (`npm -v`)
 - Firebase CLI (`firebase --version`)
 - Git (recommended)
-- SMTP2GO account + API key (for approval/rejection emails)
+- Resend account with a verified sending domain + API key (for all app emails)
 
 Install Firebase CLI if needed:
 
@@ -85,15 +85,21 @@ Select your project and set it as default for this repo.
 
 Functions require these secrets:
 
-- `SMTP2GO_API_KEY`
-- `MAIL_FROM` (example: `Beer Game <noreply@yourdomain.com>`)
+- `RESEND_API_KEY` (a [Resend](https://resend.com) API key with sending access)
+- `MAIL_FROM` (an address on a domain verified in Resend, e.g. `Beer Game <noreply@yourdomain.com>`)
 - `ADMIN_EMAIL` (your admin login email)
 - `APP_BASE_URL` (example: `https://your-project-id.web.app`)
+
+All emails go through Resend: the verification email (the server creates the
+Firebase verification link and sends it in a branded message, instead of
+Firebase's built-in sender), admin notifications for new and newly verified
+applications, approval / rejection / revocation emails, and admin "nudge"
+reminders. Password-reset emails still come from Firebase's built-in sender.
 
 Set them interactively (masked input):
 
 ```bash
-firebase functions:secrets:set SMTP2GO_API_KEY
+firebase functions:secrets:set RESEND_API_KEY
 firebase functions:secrets:set MAIL_FROM
 firebase functions:secrets:set ADMIN_EMAIL
 firebase functions:secrets:set APP_BASE_URL
@@ -108,13 +114,16 @@ firebase functions:secrets:access ADMIN_EMAIL
 ## 7. Build checks before deploy
 
 ```bash
-npm run build
-cd functions
-npm run build
-cd ..
+npm run check   # lint + web build + functions build
 ```
 
-If you see warnings about runtime/deps, use Node 22 and keep `firebase-functions` / `firebase-admin` up to date.
+Functions run on Node 24 (`functions/package.json` engines). Hosting is
+deployed through the Firebase CLI's web-frameworks support, which must be
+enabled once per machine:
+
+```bash
+firebase experiments:enable webframeworks
+```
 
 ## 8. Deploy Firestore rules and indexes
 
@@ -128,9 +137,12 @@ firebase deploy --only firestore:indexes
 ## 9. Deploy Functions and Hosting
 
 ```bash
-firebase deploy --only functions
-firebase deploy --only hosting
+npm run deploy            # check, then deploy functions + hosting
+npm run deploy:hosting    # check, then deploy the website only
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs lint, both builds and the
+Playwright smoke tests on every push; it never deploys.
 
 Or deploy all at once:
 
@@ -150,7 +162,7 @@ After that, admin can approve/reject instructors and monitor usage.
 ## 11. Quick smoke test checklist
 
 1. Register a new instructor account.
-2. Confirm admin receives SMTP2GO notification email.
+2. Confirm the applicant receives the verification email and the admin receives a notification email.
 3. Approve the instructor in Admin Dashboard.
 4. Instructor logs in and creates a session.
 5. Student joins with session code + name.
@@ -221,17 +233,17 @@ Usually means one of:
 
 Check:
 
-- SMTP2GO API key is valid
-- `MAIL_FROM` uses a sender accepted by SMTP2GO
+- `RESEND_API_KEY` is valid (Resend dashboard → API Keys)
+- `MAIL_FROM` is on a domain verified in Resend (Resend dashboard → Domains); the Resend dashboard → Emails also shows every send and bounce
 - Functions logs:
 
 ```bash
 firebase functions:log
 ```
 
-### Runtime warning about Node 20 deprecation
+### Runtime deprecation warnings
 
-Set `functions/package.json` engines to Node 22 and redeploy.
+Set `functions/package.json` engines to the newest Node version Firebase supports and redeploy.
 
 ### Missing indexes error
 
