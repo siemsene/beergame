@@ -38,6 +38,8 @@ function buildSessionCsv(input: SessionCsvExportInput): string {
       "config_backlog_cost",
       "config_extra_order_delay",
       "config_display_upstream_backorders",
+      "config_robot_style",
+      "config_max_order",
       "config_customer_demand",
     ],
   ];
@@ -57,6 +59,8 @@ function buildSessionCsv(input: SessionCsvExportInput): string {
       config.backlogCost ?? "",
       config.extraOrderDelay ?? "",
       config.displayUpstreamBackorders ?? "",
+      config.robotStyle ?? "",
+      config.maxOrder ?? "",
       Array.isArray(config.customerDemand) ? config.customerDemand.join(";") : "",
     ]);
   });

@@ -3,6 +3,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { db } from "../firebase";
 import { doc, onSnapshot } from "firebase/firestore";
 import { GameConfig, Role, TeamState, ROLES } from "../logic/gameModel";
+import { isUnusuallyLarge, maxOrderOf, OrderContext } from "../logic/orderLimits";
 import { heartbeatPlayer, submitPlayerOrder } from "../api";
 import waitingBg from "../waitingscreen.webp";
 import TeamOrdersLineChart from "./charts/TeamOrdersLineChart";
@@ -14,7 +15,6 @@ const PLAYER_ROLE_KEY = "beerGame_player_role";
 const PLAYER_TOKEN_KEY = "beerGame_player_sessionToken";
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const HEARTBEAT_FAILURE_DISCONNECT_COUNT = 3;
-const MAX_ORDER_AMOUNT = 50;
 const OVERSTOCK_THRESHOLD = 40;
 
 interface PlayerData {
@@ -394,6 +394,8 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
   const [orderInput, setOrderInput] = useState<string>("");
   const [showClampedNotice, setShowClampedNotice] = useState(false);
   const [pendingHighOrder, setPendingHighOrder] = useState<number | null>(null);
+  const [overCapOrder, setOverCapOrder] = useState<number | null>(null);
+  const maxOrder = maxOrderOf(config);
 
   // Store previous week's values so we can animate from them
   const prevRef = useRef({
@@ -738,7 +740,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
     if (orderAlreadySubmitted || !canOrder || !connectionHealthy) return;
 
     const raw = Number(orderInput);
-    if (Number.isNaN(raw)) {
+    if (!Number.isFinite(raw)) {
       return;
     }
 
@@ -752,7 +754,12 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
       return;
     }
 
-    if (normalized > MAX_ORDER_AMOUNT) {
+    if (normalized > maxOrder) {
+      setOverCapOrder(normalized);
+      return;
+    }
+
+    if (isUnusuallyLarge(normalized, orderContext)) {
       setPendingHighOrder(normalized);
       return;
     }
@@ -783,6 +790,14 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
           return config.customerDemand[demandIndex];
         })()
       : 0);
+
+  // What the player sees this week, for judging whether an order looks like a typo.
+  const lastOrder = me.history.length ? me.history[me.history.length - 1].orderPlaced : 4;
+  const orderContext: OrderContext = {
+    incoming: incomingValue ?? 0,
+    lastOrder,
+    backlog: me.backlog ?? 0,
+  };
 
   const postItOrderValue =
     orderInput.trim() === "" ? undefined : parseInt(orderInput, 10);
@@ -898,6 +913,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 className="pv-order-input"
                 type="number"
                 min={0}
+                max={maxOrder}
                 value={orderInput}
                 onChange={(e) => setOrderInput(e.target.value)}
                 disabled={orderAlreadySubmitted || !canOrder || !connectionHealthy}
@@ -1038,11 +1054,11 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
       {/* High order confirmation */}
       {pendingHighOrder !== null && (
         <OverlayCard
-          title="Large order entered"
+          title="Is this order right?"
           onClose={() => setPendingHighOrder(null)}
           actions={[
             {
-              label: "Use this order",
+              label: `Yes, order ${pendingHighOrder}`,
               variant: "primary",
               onClick: () => {
                 if (pendingHighOrder === null) return;
@@ -1057,8 +1073,38 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
             },
           ]}
         >
-          You entered an order of <strong>{pendingHighOrder}</strong>. Are you
-          sure you want to submit this amount?
+          You entered <strong>{pendingHighOrder}</strong>. This week your{" "}
+          {role === "retailer" ? "customer demand" : "incoming order"} is{" "}
+          <strong>{orderContext.incoming}</strong>, your backlog is{" "}
+          <strong>{orderContext.backlog}</strong> and you last ordered{" "}
+          <strong>{orderContext.lastOrder}</strong>. Do you want to order{" "}
+          {pendingHighOrder}?
+        </OverlayCard>
+      )}
+
+      {/* Order above the session's weekly cap */}
+      {overCapOrder !== null && (
+        <OverlayCard
+          title="Order too large"
+          onClose={() => setOverCapOrder(null)}
+          actions={[
+            {
+              label: `Order ${maxOrder}`,
+              variant: "primary",
+              onClick: () => {
+                setOrderInput(maxOrder.toString());
+                onSubmitOrder(maxOrder);
+                setOverCapOrder(null);
+              },
+            },
+            {
+              label: "Revise order",
+              onClick: () => setOverCapOrder(null),
+            },
+          ]}
+        >
+          You entered <strong>{overCapOrder}</strong>, but the most you can order
+          in one week is <strong>{maxOrder}</strong>.
         </OverlayCard>
       )}
     </div>

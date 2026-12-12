@@ -17,6 +17,10 @@ export interface GameConfig {
   customerDemand: number[];
   extraOrderDelay: boolean;
   displayUpstreamBackorders?: boolean;
+  /** How robot seats order: like a typical student (default) or steady pass-through. */
+  robotStyle?: "human" | "steady";
+  /** Most a player or robot can order in one week (default 200). */
+  maxOrder?: number;
 }
 
 export interface WeekRecord {
@@ -75,6 +79,8 @@ export function defaultConfig(): GameConfig {
     customerDemand,
     extraOrderDelay: false,
     displayUpstreamBackorders: false,
+    robotStyle: "human",
+    maxOrder: 200,
   };
 }
 

@@ -20,6 +20,29 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.2",
+    date: "2026-12-12",
+    summary: "Robot players now play like typical students, so robot seats are no longer an advantage.",
+    changes: [
+      {
+        kind: "improved",
+        text: "Robots that fill empty seats now order the way students typically do: they chase the latest orders, lose track of what is already on the way, stick with big orders once they panic, and type round numbers. Their behavior is based on about 360 students in past sessions and on published Beer Game research. Each robot has its own style. Until now, teams with a robot finished with less than half the cost of all-student teams; with the new robots, all-robot teams cost about the same as all-student teams in our tests.",
+      },
+      {
+        kind: "new",
+        text: "A \"Robot players\" setting lets you choose \"Like a typical student\" (the default) or \"Steady\", the previous behavior that passes on the order it receives. You can change it between rounds, and the data download records which one each round used.",
+      },
+      {
+        kind: "new",
+        text: "Orders are now capped at 200 per week for students and robots, so a single runaway order can no longer knock a team out of the game. In past sessions, some students entered orders of 10,000 or more. You can change the cap under \"Largest order per week\" in the session settings.",
+      },
+      {
+        kind: "improved",
+        text: "The \"are you sure?\" check for large orders now appears only when an order looks out of line, for example 100 when the incoming order is 8, instead of for every order above 50. It shows the student their incoming order, backlog and last order so a typo is easy to spot. Students clearing a real backlog are no longer interrupted.",
+      },
+    ],
+  },
+  {
     version: "1.1",
     date: "2026-12-12",
     summary: "Play several rounds in one session, and no student is left without a seat.",

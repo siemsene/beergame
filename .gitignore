@@ -34,3 +34,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Robot calibration data exported from Firestore (anonymised, local only)
+scripts/robot-calibration/data/

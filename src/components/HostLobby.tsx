@@ -25,7 +25,8 @@ import {
   TeamState,
   createInitialTeamState,
 } from "../logic/gameModel";
-import { computeOrdersForWeek } from "../logic/robotOrders";
+import { computeOrdersForWeek, robotStyleOf } from "../logic/robotOrders";
+import { DEFAULT_MAX_ORDER, maxOrderOf } from "../logic/orderLimits";
 import { simulateWeek } from "../logic/gameEngine";
 import { pickTeamName } from "../logic/teamNames";
 import {
@@ -247,7 +248,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
         try {
           advancingTeamsRef.current.add(team.id);
           const liveCfg = config;
-          const orders = computeOrdersForWeek(team, liveCfg, team.pendingOrders || {});
+          const orders = computeOrdersForWeek(team, liveCfg, team.pendingOrders || {}, round);
           const { nextTeam } = simulateWeek(team, liveCfg, orders);
           nextTeam.pendingOrders = {};
           nextTeam.ordersSubmitted = {};
@@ -273,7 +274,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
         autoAdvanceTimerRef.current = null;
       }
     };
-  }, [gameCode, config, gameStatus, teams]);
+  }, [gameCode, config, gameStatus, teams, round]);
 
   const sanitizeConfig = (cfg: GameConfig): GameConfig => {
     const nWeeks = Math.max(1, Math.round(cfg.nWeeks));
@@ -287,6 +288,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
         : Array.from({ length: nWeeks }, (_, i) => cfg.customerDemand?.[i] ?? (i < 4 ? 4 : 8)),
       extraOrderDelay: Boolean(cfg.extraOrderDelay),
       displayUpstreamBackorders: Boolean(cfg.displayUpstreamBackorders),
+      robotStyle: robotStyleOf(cfg),
+      maxOrder: maxOrderOf(cfg),
     };
   };
 
@@ -890,6 +893,23 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               />
               <p className="field-help">Weekly penalty per unit of unmet demand.</p>
             </div>
+            <div className="field">
+              <label htmlFor="cfg-max-order">Largest order per week</label>
+              <input
+                id="cfg-max-order"
+                className="input"
+                type="number"
+                min={10}
+                step="10"
+                value={configDraft.maxOrder ?? DEFAULT_MAX_ORDER}
+                onChange={(e) =>
+                  setConfigDraft((p) => ({ ...p, maxOrder: parseInt(e.target.value, 10) || DEFAULT_MAX_ORDER }))
+                }
+              />
+              <p className="field-help">
+                Keeps one runaway order from knocking a team out of the game. Applies to students and robots.
+              </p>
+            </div>
           </div>
 
           <div className="checkbox-row">
@@ -918,6 +938,26 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               />
               Show upstream backorders
             </label>
+          </div>
+
+          <div className="field" style={{ marginTop: "0.9rem" }}>
+            <label htmlFor="cfg-robot-style">Robot players</label>
+            <select
+              id="cfg-robot-style"
+              className="select"
+              value={robotStyleOf(configDraft)}
+              onChange={(e) =>
+                setConfigDraft((p) => ({ ...p, robotStyle: e.target.value === "steady" ? "steady" : "human" }))
+              }
+            >
+              <option value="human">Like a typical student</option>
+              <option value="steady">Steady (pass orders through)</option>
+            </select>
+            <p className="field-help">
+              How robots fill empty seats. &quot;Like a typical student&quot; orders the way past
+              students did, mistakes included, so teams with robots have no built-in advantage.
+              &quot;Steady&quot; passes on the order it receives and usually beats human players.
+            </p>
           </div>
 
           <div className="field" style={{ marginTop: "0.9rem" }}>
@@ -1314,6 +1354,8 @@ function describeRoundSettings(cfg: GameConfig): string {
     `${cfg.nWeeks} weeks`,
     cfg.extraOrderDelay ? "extra order delay on" : "no extra order delay",
     cfg.displayUpstreamBackorders ? "upstream backorders shown" : "upstream backorders hidden",
+    robotStyleOf(cfg) === "steady" ? "steady robots" : "student-like robots",
+    `orders up to ${maxOrderOf(cfg)} per week`,
   ].join(" · ");
 }
 

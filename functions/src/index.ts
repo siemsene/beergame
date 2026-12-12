@@ -51,6 +51,8 @@ interface GameConfigInput {
   customerDemand?: number[];
   extraOrderDelay?: boolean;
   displayUpstreamBackorders?: boolean;
+  robotStyle?: string;
+  maxOrder?: number;
 }
 
 function normalizeName(raw: string): string {
@@ -87,6 +89,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+// Same rule as src/logic/orderLimits.ts: the weekly order cap, 200 unless set.
+const DEFAULT_MAX_ORDER = 200;
+function maxOrderOf(raw: unknown): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 10) return DEFAULT_MAX_ORDER;
+  return Math.min(100_000, Math.round(value));
+}
+
 function sanitizeConfig(input?: GameConfigInput) {
   const nWeeks = Math.max(1, Math.round(Number(input?.nWeeks ?? 40)));
   const inventoryCost = Math.max(0, Number(input?.inventoryCost ?? 0.5));
@@ -100,6 +110,8 @@ function sanitizeConfig(input?: GameConfigInput) {
     customerDemand,
     extraOrderDelay: Boolean(input?.extraOrderDelay),
     displayUpstreamBackorders: Boolean(input?.displayUpstreamBackorders),
+    robotStyle: input?.robotStyle === "steady" ? "steady" : "human",
+    maxOrder: maxOrderOf(input?.maxOrder),
   };
 }
 
@@ -1244,12 +1256,13 @@ export const submitPlayerOrder = onCall({ enforceAppCheck: true, maxInstances: 1
     typeof request.data?.sessionToken === "string" ? request.data.sessionToken.trim() : "";
   const orderRaw = Number(request.data?.order);
 
-  if (!playerId || !sessionToken || Number.isNaN(orderRaw)) {
+  if (!playerId || !sessionToken || !Number.isFinite(orderRaw)) {
     throw new HttpsError("invalid-argument", "playerId, sessionToken, and order are required.");
   }
 
-  const order = Math.max(0, Math.round(orderRaw));
   const validated = await validatePlayerToken({ gameCode, playerId, sessionToken });
+  const gameConfig = isRecord(validated.gameData.config) ? validated.gameData.config : {};
+  const order = Math.min(maxOrderOf(gameConfig.maxOrder), Math.max(0, Math.round(orderRaw)));
 
   const status = validated.gameData.status as GameStatus;
   if (status !== "in_progress") {
