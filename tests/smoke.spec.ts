@@ -9,6 +9,7 @@ test.describe("landing page", () => {
     await expect(page.getByRole("button", { name: "Request Instructor Access" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Join Game" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Instructor / Admin" })).toBeVisible();
+    await expect(page.getByText(/^Version \d+\.\d+$/)).toBeVisible();
   });
 });
 

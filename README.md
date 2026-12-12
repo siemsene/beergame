@@ -20,6 +20,12 @@ The most recent version includes the following changes:
 * Improved session hosting and control
 * Added two optional features for beer game sessions: (1) an extra delay for orders (currently, orders placed in week t arrive upstream at t+1; with the extra delay, they arrive at t+2) and (2) backlog visibility (downstream partners can see the orders that are backlogged upstream). The host needs to activate these options during setup.
 
+## Versions and Change Log
+
+Starting with version 1.0, releases are numbered and every change is logged. Instructors can read the log in the **What's New** tab of the instructor dashboard, and the current version is shown at the bottom of the landing page.
+
+To release a change, add a new entry at the top of `src/changelog.ts`. The version shown in the app comes from the newest entry, and every build copies it into `package.json` (`scripts/sync-version.mjs`). When Claude Code makes a user-visible change, it adds the entry itself (see `CLAUDE.md`). Bump the minor number (1.0 → 1.1) for improvements and fixes, and the major number for changes to how a session is run or scored.
+
 ## Hosting
 
 I host this version of the game [here](https://go.wisc.edu/394776). I added a guide on how to set up hosting yourself, for free, [here](https://github.com/siemsene/beergame/blob/main/Howtohost.md).

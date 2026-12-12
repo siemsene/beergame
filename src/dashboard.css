@@ -957,3 +957,64 @@
     animation: none;
   }
 }
+
+/* Version + change log */
+.landing-version {
+  margin: var(--dash-space-4) 0 0;
+  text-align: center;
+  font-size: 0.8rem;
+}
+
+.tab-badge {
+  margin-left: var(--dash-space-2);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dash-primary);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.changelog h2 {
+  margin: 0 0 var(--dash-space-2);
+}
+
+.changelog-entry {
+  margin-top: var(--dash-space-5);
+  padding-top: var(--dash-space-4);
+  border-top: 1px solid var(--dash-border);
+}
+
+.changelog-entry-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dash-space-3);
+  flex-wrap: wrap;
+}
+
+.changelog-entry-header h3 {
+  margin: 0;
+}
+
+.changelog-list {
+  list-style: none;
+  margin: var(--dash-space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dash-space-2);
+}
+
+.changelog-list li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dash-space-3);
+}
+
+.changelog-list .chip {
+  flex: 0 0 auto;
+  min-width: 72px;
+  justify-content: center;
+}

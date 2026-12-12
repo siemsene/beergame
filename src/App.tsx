@@ -7,6 +7,8 @@ import PlayerView from "./components/PlayerView";
 import AuthPortal from "./components/AuthPortal";
 import AdminDashboard from "./components/AdminDashboard";
 import CompleteApplication, { ApplicationDraft } from "./components/CompleteApplication";
+import ChangelogPanel from "./components/ChangelogPanel";
+import { APP_VERSION } from "./changelog";
 import titleBg from "./beergametitle.webp";
 import { auth, db } from "./firebase";
 import { ensureAdminProfile, requestVerificationEmail, syncEmailVerified } from "./api";
@@ -21,13 +23,24 @@ if (typeof document !== "undefined") {
 }
 
 type View = "home" | "instructor" | "join" | "player";
-type DashboardTab = "instructor" | "admin";
+type DashboardTab = "instructor" | "admin" | "changelog";
+
+const LAST_SEEN_VERSION_KEY = "beergame.lastSeenVersion";
+
+function readLastSeenVersion(): string | null {
+  try {
+    return localStorage.getItem(LAST_SEEN_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
 type AuthLandingMode = "login" | "register" | "reset";
 
 const App: React.FC = () => {
   const [view, setView] = useState<View>("home");
   const [authLandingMode, setAuthLandingMode] = useState<AuthLandingMode>("login");
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>("instructor");
+  const [lastSeenVersion, setLastSeenVersion] = useState<string | null>(readLastSeenVersion);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [profile, setProfile] = useState<InstructorProfile | null>(null);
@@ -172,7 +185,9 @@ const App: React.FC = () => {
 
   const isApproved = profile?.status === "approved";
   const isAdmin = isApproved && profile?.role === "admin";
-  const activeDashboardTab: DashboardTab = isAdmin ? dashboardTab : "instructor";
+  const activeDashboardTab: DashboardTab =
+    dashboardTab === "admin" && !isAdmin ? "instructor" : dashboardTab;
+  const hasUnseenChanges = lastSeenVersion !== APP_VERSION;
 
   const authSection = useMemo(() => {
     if (authLoading || profileLoading) {
@@ -292,6 +307,12 @@ const App: React.FC = () => {
       );
     }
 
+    const dashboardTabs: { id: DashboardTab; label: string }[] = [
+      { id: "instructor", label: "Instructor Console" },
+      ...(isAdmin ? [{ id: "admin" as const, label: "Admin Review" }] : []),
+      { id: "changelog", label: `What's New (v${APP_VERSION})` },
+    ];
+
     return (
       <div className="dashboard-stack">
         <div className="panel identity-row">
@@ -304,52 +325,35 @@ const App: React.FC = () => {
           </button>
         </div>
 
-        {isAdmin && (
-          <div className="tab-row" role="tablist" aria-label="Dashboard sections">
-            {activeDashboardTab === "instructor" ? (
-              <button
-                type="button"
-                className="tab-btn"
-                role="tab"
-                aria-selected="true"
-                onClick={() => setDashboardTab("instructor")}
-              >
-                Instructor Console
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="tab-btn"
-                role="tab"
-                aria-selected="false"
-                onClick={() => setDashboardTab("instructor")}
-              >
-                Instructor Console
-              </button>
-            )}
-            {activeDashboardTab === "admin" ? (
-              <button
-                type="button"
-                className="tab-btn"
-                role="tab"
-                aria-selected="true"
-                onClick={() => setDashboardTab("admin")}
-              >
-                Admin Review
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="tab-btn"
-                role="tab"
-                aria-selected="false"
-                onClick={() => setDashboardTab("admin")}
-              >
-                Admin Review
-              </button>
-            )}
-          </div>
-        )}
+        <div className="tab-row" role="tablist" aria-label="Dashboard sections">
+          {dashboardTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className="tab-btn"
+              role="tab"
+              aria-selected={activeDashboardTab === tab.id}
+              onClick={() => {
+                setDashboardTab(tab.id);
+                if (tab.id === "changelog") {
+                  setLastSeenVersion(APP_VERSION);
+                  try {
+                    localStorage.setItem(LAST_SEEN_VERSION_KEY, APP_VERSION);
+                  } catch {
+                    // Storage unavailable (private mode); the badge just stays visible.
+                  }
+                }
+              }}
+            >
+              {tab.label}
+              {tab.id === "changelog" && hasUnseenChanges && (
+                <span className="tab-badge" aria-label="new updates">
+                  New
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
 
         {activeDashboardTab === "instructor" && (
           <HostLobby
@@ -360,11 +364,14 @@ const App: React.FC = () => {
         )}
 
         {isAdmin && activeDashboardTab === "admin" && <AdminDashboard />}
+
+        {activeDashboardTab === "changelog" && <ChangelogPanel />}
       </div>
     );
   }, [
     activeDashboardTab,
     authLoading,
+    hasUnseenChanges,
     authLandingMode,
     isAdmin,
     isApproved,
@@ -432,6 +439,8 @@ const App: React.FC = () => {
                 </div>
               </article>
             </div>
+
+            <p className="landing-version text-muted">Version {APP_VERSION}</p>
           </div>
         )}
 
