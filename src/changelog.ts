@@ -20,6 +20,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.3",
+    date: "2026-12-13",
+    summary: "Customer demand now rises in week 5, as in the classic Beer Game.",
+    changes: [
+      {
+        kind: "fixed",
+        text: "Customer demand rose from 4 to 8 one week early, in week 4 instead of week 5. In week 4 the retailer's screen showed a demand of 4, but 8 units were taken from inventory. Demand now stays at 4 through week 4 and rises in week 5, and the retailer's screen always shows the demand that is actually served. Results from earlier sessions had the jump one week early. Thanks to the instructor who reported this.",
+      },
+    ],
+  },
+  {
     version: "1.2",
     date: "2026-12-12",
     summary: "Robot players now play like typical students, so robot seats are no longer an advantage.",

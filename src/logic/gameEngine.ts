@@ -53,13 +53,13 @@ export function simulateWeek(
   // The week is 1-based, the array is 0-based.
   // For week 1, we need index 0. For week 5, we need index 4.
   // Clamp to the last known demand value so we don't silently fall back to 4
-  const lastDemandIndex = Math.max(0, config.customerDemand.length);
+  const lastDemandIndex = Math.max(0, config.customerDemand.length - 1);
   const customerDemandIndex = Math.min(
-    Math.max(0, week),
+    Math.max(0, week - 1),
     lastDemandIndex
   );
   const nextCustomerDemandIndex = Math.min(
-    Math.max(0, week), // next week (week is 1-based)
+    Math.max(0, week), // next week is week + 1 (1-based), i.e. index week
     lastDemandIndex
   );
   const currentCustomerDemand =
