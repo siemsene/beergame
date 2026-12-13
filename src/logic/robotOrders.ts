@@ -2,6 +2,7 @@
 import { GameConfig, Role, TeamState, ROLES } from "./gameModel";
 import { ROBOT_CALIBRATION, ROBOT_PERSONAS, RobotPersona } from "./robotPersonas";
 import { clampOrder } from "./orderLimits";
+import { hashString, mulberry32 } from "./random";
 
 /**
  * How robot seats decide their orders.
@@ -86,26 +87,6 @@ export function anchorAndAdjust(f: OrderFeatures, p: RobotPersona): number {
 // ---- deterministic randomness -------------------------------------------------
 // Orders must not change if the host's auto-advance runs twice, so all
 // randomness is seeded from the team, role, round and week.
-
-function hashString(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** Laplace(0, 1) draw: like a bell curve but with the occasional big swing students make. */
 function laplace(rand: () => number): number {

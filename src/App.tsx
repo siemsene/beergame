@@ -4,6 +4,7 @@ import { doc, onSnapshot } from "firebase/firestore";
 import HostLobby from "./components/HostLobby";
 import PlayerJoin from "./components/PlayerJoin";
 import PlayerView from "./components/PlayerView";
+import PracticeMode from "./components/PracticeMode";
 import AuthPortal from "./components/AuthPortal";
 import AdminDashboard from "./components/AdminDashboard";
 import CompleteApplication, { ApplicationDraft } from "./components/CompleteApplication";
@@ -22,7 +23,7 @@ if (typeof document !== "undefined") {
   );
 }
 
-type View = "home" | "instructor" | "join" | "player";
+type View = "home" | "instructor" | "join" | "player" | "practice";
 type DashboardTab = "instructor" | "admin" | "changelog";
 
 const LAST_SEEN_VERSION_KEY = "beergame.lastSeenVersion";
@@ -409,7 +410,8 @@ const App: React.FC = () => {
               <h1 className="landing-title">The Beer Game</h1>
               <p className="text-muted landing-subtitle">
                 Run multi-week supply chain rounds with live teams. Students join with a session
-                code. Instructors create and control game sessions.
+                code. Instructors create and control game sessions. Anyone can play a quick
+                practice game against robots.
               </p>
             </div>
 
@@ -420,6 +422,18 @@ const App: React.FC = () => {
                 <div className="landing-role-action">
                   <button className="btn-primary landing-btn" onClick={() => setView("join")}>
                     Join Game
+                  </button>
+                </div>
+              </article>
+              <article className="landing-role-card">
+                <h3>Try it yourself</h3>
+                <p>
+                  Play a practice game on your own against robot partners. No session code or
+                  sign-up needed, and you can put your name on the leaderboard.
+                </p>
+                <div className="landing-role-action">
+                  <button className="btn-primary landing-btn" onClick={() => setView("practice")}>
+                    Play Practice Game
                   </button>
                 </div>
               </article>
@@ -471,6 +485,17 @@ const App: React.FC = () => {
         )}
 
         {view === "player" && <PlayerView />}
+
+        {view === "practice" && (
+          <div className="dashboard-stack">
+            <div>
+              <button className="btn-subtle" onClick={() => setView("home")}>
+                Back
+              </button>
+            </div>
+            <PracticeMode isAdmin={Boolean(isAdmin)} />
+          </div>
+        )}
       </div>
     </div>
   );

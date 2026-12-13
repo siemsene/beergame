@@ -6,6 +6,7 @@
     "node": "24"
   },
   "scripts": {
+    "prebuild": "node ../scripts/sync-shared-logic.mjs",
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {

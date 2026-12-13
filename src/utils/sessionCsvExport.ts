@@ -165,6 +165,8 @@ function buildPlayersCsv(players: Array<{ id: string; data: Record<string, unkno
       "last_heartbeat_at",
       "removed_at",
       "removed_by",
+      "tutorial",
+      "tutorial_at",
     ],
   ];
 
@@ -181,6 +183,8 @@ function buildPlayersCsv(players: Array<{ id: string; data: Record<string, unkno
       toIsoString(data.lastHeartbeatAt),
       toIsoString(data.removedAt),
       data.removedBy ?? "",
+      data.tutorial ?? "",
+      toIsoString(data.tutorialAt),
     ]);
   });
 

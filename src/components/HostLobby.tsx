@@ -23,8 +23,12 @@ import {
   Role,
   ROLES,
   TeamState,
+  TutorialStatus,
   createInitialTeamState,
+  tutorialEnabledOf,
+  avatarsEnabledOf,
 } from "../logic/gameModel";
+import BarShelf from "./avatar/BarShelf";
 import { computeOrdersForWeek, robotStyleOf } from "../logic/robotOrders";
 import { DEFAULT_MAX_ORDER, maxOrderOf } from "../logic/orderLimits";
 import { simulateWeek } from "../logic/gameEngine";
@@ -56,6 +60,10 @@ interface LobbyPlayer {
   teamId: string | null;
   /** Moved out of a team by the host (replaced by a robot). */
   removed: boolean;
+  /** Finished or skipped the tutorial; null if neither yet. */
+  tutorial: TutorialStatus | null;
+  /** The beer the student built (validated when drawn). */
+  avatar: unknown;
 }
 
 interface ArchivedRound {
@@ -216,6 +224,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             lastHeartbeatAtMs: toMillis(data.lastHeartbeatAt),
             teamId: typeof data.teamId === "string" ? data.teamId : null,
             removed: Boolean(data.removedAt),
+            tutorial: data.tutorial === "done" || data.tutorial === "skipped" ? data.tutorial : null,
+            avatar: data.avatar ?? null,
           };
         })
       );
@@ -290,6 +300,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       displayUpstreamBackorders: Boolean(cfg.displayUpstreamBackorders),
       robotStyle: robotStyleOf(cfg),
       maxOrder: maxOrderOf(cfg),
+      tutorial: tutorialEnabledOf(cfg),
+      avatars: avatarsEnabledOf(cfg),
     };
   };
 
@@ -350,6 +362,16 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
 
   const startGame = async () => {
     if (!gameCode || !config || players.length === 0) return;
+    const stillInTutorial = tutorialEnabledOf(config) ? players.filter((p) => !p.tutorial).length : 0;
+    if (
+      stillInTutorial > 0 &&
+      !window.confirm(
+        `${stillInTutorial} student${stillInTutorial === 1 ? " has" : "s have"} not finished the tutorial yet. ` +
+          "Starting the game closes it for them. Start anyway?"
+      )
+    ) {
+      return;
+    }
     try {
       await saveConfig();
       const gameRef = doc(db, "games", gameCode);
@@ -602,6 +624,15 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       offlineCount: Math.max(0, players.length - onlineCount),
     };
   }, [nowMs, players]);
+
+  const tutorialOn = tutorialEnabledOf(config);
+  const tutorialSummary = useMemo(
+    () => ({
+      done: players.filter((p) => p.tutorial === "done").length,
+      skipped: players.filter((p) => p.tutorial === "skipped").length,
+    }),
+    [players]
+  );
 
   const configIsDirty = useMemo(() => {
     if (!config) {
@@ -938,7 +969,32 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               />
               Show upstream backorders
             </label>
+            <label className="checkbox-control" htmlFor="cfg-tutorial">
+              <input
+                id="cfg-tutorial"
+                type="checkbox"
+                checked={tutorialEnabledOf(configDraft)}
+                onChange={(e) => setConfigDraft((p) => ({ ...p, tutorial: e.target.checked }))}
+              />
+              Offer students a tutorial
+            </label>
+            <label className="checkbox-control" htmlFor="cfg-avatars">
+              <input
+                id="cfg-avatars"
+                type="checkbox"
+                checked={avatarsEnabledOf(configDraft)}
+                onChange={(e) => setConfigDraft((p) => ({ ...p, avatars: e.target.checked }))}
+              />
+              Let students build a beer avatar
+            </label>
           </div>
+          <p className="field-help">
+            The tutorial is a short hands-on tour of the game screen that students can take while they
+            wait for the game to start (or for a seat). They can skip it. It explains the screen and the
+            rules only, with no tips on how much to order. With beer avatars on, students first pick a
+            glass, beer, foam and fill level; they show up on the lobby&apos;s bar shelf. With it off,
+            everyone gets a random beer.
+          </p>
 
           <div className="field" style={{ marginTop: "0.9rem" }}>
             <label htmlFor="cfg-robot-style">Robot players</label>
@@ -1019,8 +1075,20 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             <div className="tab-row">
               <span className="chip chip-online">{presenceSummary.onlineCount} online</span>
               <span className="chip chip-offline">{presenceSummary.offlineCount} offline</span>
+              {tutorialOn && players.length > 0 && (
+                <span className="chip chip-neutral">
+                  {tutorialSummary.done}/{players.length} finished tutorial
+                  {tutorialSummary.skipped > 0 ? ` · ${tutorialSummary.skipped} skipped` : ""}
+                </span>
+              )}
             </div>
           </div>
+
+          {players.length > 0 && (
+            <div className="host-bar-shelf">
+              <BarShelf entries={players} beerSize={64} />
+            </div>
+          )}
 
           {players.length === 0 ? (
             <div className="empty-state">No players have joined this lobby yet.</div>
@@ -1032,6 +1100,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                     <th>Name</th>
                     <th>Status</th>
                     <th>Last seen</th>
+                    {tutorialOn && <th>Tutorial</th>}
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -1053,6 +1122,11 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                           </span>
                         </td>
                         <td>{seen}</td>
+                        {tutorialOn && (
+                          <td>
+                            <TutorialChip status={p.tutorial} />
+                          </td>
+                        )}
                         <td>
                           <button className="btn-danger" onClick={() => removePlayer(p)}>
                             Remove
@@ -1089,7 +1163,13 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                   {waitingPlayers.length} student{waitingPlayers.length === 1 ? " is" : "s are"} waiting
                   for a seat:
                 </strong>{" "}
-                {waitingPlayers.map((p) => p.name).join(", ")}
+                {waitingPlayers
+                  .map((p) =>
+                    tutorialOn
+                      ? `${p.name} (tutorial ${p.tutorial === "done" ? "finished" : p.tutorial === "skipped" ? "skipped" : "not yet"})`
+                      : p.name
+                  )
+                  .join(", ")}
                 <p className="field-help">
                   Seating fills robot seats first, then forms new teams (up to four students each,
                   with robots in any empty roles). New teams start at week 1.
@@ -1347,6 +1427,12 @@ function RoleDecisionIcon({ isSubmitted }: { isSubmitted: boolean }) {
       <span aria-hidden="true">{isSubmitted ? "✓" : "⌛"}</span>
     </span>
   );
+}
+
+function TutorialChip({ status }: { status: TutorialStatus | null }) {
+  if (status === "done") return <span className="chip chip-success">finished</span>;
+  if (status === "skipped") return <span className="chip chip-neutral">skipped</span>;
+  return <span className="chip chip-pending">not yet</span>;
 }
 
 function describeRoundSettings(cfg: GameConfig): string {

@@ -1,0 +1,127 @@
+/* Guided tutorial: spotlight frame, dimmed backdrop and callout bubble.
+   Kept below the board's own pop-ups (z-index 1000) so those stay usable. */
+.tut-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.tut-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: #fff7d6;
+  border: 1px solid #f0d98a;
+  color: #5a4300;
+}
+
+.tut-frame {
+  position: fixed;
+  z-index: 900;
+  pointer-events: none;
+  border: 3px solid #f5c400;
+  border-radius: 12px;
+  box-shadow: 0 0 0 9999px rgba(16, 39, 70, 0.55);
+  transition: top 0.2s, left 0.2s, width 0.2s, height 0.2s;
+}
+
+.tut-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  pointer-events: none;
+  background: rgba(16, 39, 70, 0.55);
+}
+
+.tut-bubble {
+  position: fixed;
+  z-index: 901;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+  background: #ffffff;
+  color: #102746;
+  border: 1px solid #c8d3e6;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(16, 39, 70, 0.3);
+  animation: tut-enter 0.2s ease-out;
+}
+
+.tut-bubble h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.tut-bubble p {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.tut-bubble-head,
+.tut-bubble-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tut-bubble-head small {
+  color: #4a5a75;
+}
+
+.tut-skip {
+  font-size: 0.82rem;
+}
+
+.tut-todo {
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background: #fff3b8;
+  border: 1px solid #e6c84a;
+  font-weight: 700;
+}
+
+.tut-todo--done {
+  background: #d4f4e2;
+  border-color: #9fd9b9;
+}
+
+@keyframes tut-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Centred bubbles use transform for positioning, so only fade them in. */
+.tut-bubble[style*="translate"] {
+  animation-name: tut-fade;
+}
+
+@keyframes tut-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tut-frame {
+    transition: none;
+  }
+
+  .tut-bubble {
+    animation: none;
+  }
+}

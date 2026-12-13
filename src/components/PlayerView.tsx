@@ -1,12 +1,28 @@
 // src/components/PlayerView.tsx
 import React, { useEffect, useState, useRef } from "react";
 import { db } from "../firebase";
-import { doc, onSnapshot } from "firebase/firestore";
-import { GameConfig, Role, TeamState, ROLES } from "../logic/gameModel";
+import { collection, doc, onSnapshot } from "firebase/firestore";
+import {
+  avatarsEnabledOf,
+  GameConfig,
+  Role,
+  TeamState,
+  ROLES,
+  TutorialStatus,
+  tutorialEnabledOf,
+} from "../logic/gameModel";
+import { BeerAvatar, randomAvatar, sanitizeAvatar } from "../logic/avatar";
+import { readLastAvatar, rememberAvatar } from "../utils/avatarStorage";
 import { isUnusuallyLarge, maxOrderOf, OrderContext } from "../logic/orderLimits";
-import { heartbeatPlayer, submitPlayerOrder } from "../api";
+import { heartbeatPlayer, setPlayerAvatar, setTutorialStatus, submitPlayerOrder } from "../api";
 import waitingBg from "../waitingscreen.webp";
 import TeamOrdersLineChart from "./charts/TeamOrdersLineChart";
+import TutorialScreen from "./tutorial/Tutorial";
+import BeerAvatarView from "./avatar/BeerAvatar";
+import BeerBuilder from "./avatar/BeerBuilder";
+import BarShelf from "./avatar/BarShelf";
+import CheersClink, { CheersSeat } from "./avatar/CheersClink";
+import { ROLE_LABELS } from "./charts/chartConstants";
 import "./playerview.css";
 
 const PLAYER_GAME_CODE_KEY = "beerGame_player_gameCode";
@@ -16,6 +32,12 @@ const PLAYER_TOKEN_KEY = "beerGame_player_sessionToken";
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const HEARTBEAT_FAILURE_DISCONNECT_COUNT = 3;
 const OVERSTOCK_THRESHOLD = 40;
+interface RosterEntry {
+  id: string;
+  name: string;
+  avatar: unknown;
+  teamId: string | null;
+}
 
 interface PlayerData {
   id: string;
@@ -26,6 +48,10 @@ interface PlayerData {
   teamName?: string | null;
   /** The host gave this player's seat to a robot. */
   removedByHost: boolean;
+  /** Finished or skipped the tutorial; null if neither yet. */
+  tutorial: TutorialStatus | null;
+  /** The beer this player built, if any. */
+  avatar: BeerAvatar | null;
 }
 
 type GameSessionStatus = "lobby" | "in_progress" | "ended";
@@ -51,6 +77,14 @@ const PlayerView: React.FC = () => {
   const [browserOnline, setBrowserOnline] = useState<boolean>(navigator.onLine);
   const [orderSubmitFailed, setOrderSubmitFailed] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  // Tutorial status saved on this device until the server copy arrives, and
+  // whether the student reopened the tutorial to do it again.
+  const [localTutorial, setLocalTutorial] = useState<TutorialStatus | null>(null);
+  const [tutorialReopened, setTutorialReopened] = useState(false);
+  // The beer saved on this device until the server copy arrives, and whether
+  // the student opened the builder (again) or chose to skip it.
+  const [localAvatar, setLocalAvatar] = useState<BeerAvatar | null>(null);
+  const [builderOpen, setBuilderOpen] = useState(false);
   const isDisconnected =
     !browserOnline || heartbeatFailureCount >= HEARTBEAT_FAILURE_DISCONNECT_COUNT || orderSubmitFailed;
 
@@ -89,6 +123,8 @@ const PlayerView: React.FC = () => {
         isRobot: d.isRobot === true,
         teamName: typeof d.teamName === "string" ? d.teamName : null,
         removedByHost: Boolean(d.removedAt),
+        tutorial: d.tutorial === "done" || d.tutorial === "skipped" ? d.tutorial : null,
+        avatar: sanitizeAvatar(d.avatar),
       };
       setPlayer(p);
       if (p.role) {
@@ -97,6 +133,38 @@ const PlayerView: React.FC = () => {
     });
     return unsub;
   }, [gameCode, playerId]);
+
+  // Everyone in the session, for the bar shelf (lobby, waiting for a seat)
+  // and the team's clink at game over. Not needed while playing.
+  const teamFinished = !!team && !!config && team.currentWeek > config.nWeeks;
+  const rosterWanted =
+    gameStatus === "lobby" ||
+    gameStatus === "ended" ||
+    teamFinished ||
+    (gameStatus === "in_progress" && !!player && !player.teamId);
+  const [roster, setRoster] = useState<RosterEntry[]>([]);
+  useEffect(() => {
+    if (!gameCode || !rosterWanted) return;
+    return onSnapshot(collection(db, "games", gameCode, "players"), (snap) => {
+      setRoster(
+        snap.docs
+          .map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              name: typeof data.name === "string" ? data.name : "Player",
+              avatar: data.avatar ?? null,
+              teamId: typeof data.teamId === "string" ? data.teamId : null,
+              removed: Boolean(data.removedAt),
+              createdAtMs:
+                (data.createdAt as { toMillis?: () => number } | null)?.toMillis?.() ?? Number.MAX_SAFE_INTEGER,
+            };
+          })
+          .filter((p) => !p.removed)
+          .sort((a, b) => a.createdAtMs - b.createdAtMs)
+      );
+    });
+  }, [gameCode, rosterWanted]);
 
   // Team subscription
   useEffect(() => {
@@ -190,18 +258,110 @@ const PlayerView: React.FC = () => {
     !!team && team.currentWeek > (config?.nWeeks ?? Number.MAX_SAFE_INTEGER);
   const isGameOverForPlayer = gameStatus === "ended" || hasCompletedAllWeeks;
 
+  const tutorialStatus = player.tutorial === "done" ? "done" : localTutorial ?? player.tutorial;
+  const waitingForSeat =
+    gameStatus === "in_progress" && (!player.teamId || !player.role) && !player.removedByHost;
+  const tutorialOffered = tutorialEnabledOf(config) && (gameStatus === "lobby" || waitingForSeat);
+
+  const closeTutorial = (status: TutorialStatus) => {
+    // Skipping a tutorial you already finished still counts as finished.
+    const next: TutorialStatus = status === "skipped" && tutorialStatus === "done" ? "done" : status;
+    setLocalTutorial(next);
+    setTutorialReopened(false);
+    if (!sessionToken) return;
+    setTutorialStatus({ gameCode, playerId: player.id, sessionToken, status: next }).catch((err) => {
+      if (import.meta.env.DEV) console.error("setTutorialStatus failed", err);
+    });
+  };
+
+  const builtAvatar = localAvatar ?? player.avatar;
+  const myAvatar = builtAvatar ?? randomAvatar(player.id);
+  const builderOffered = avatarsEnabledOf(config) && (gameStatus === "lobby" || waitingForSeat);
+
+  const saveAvatar = (avatar: BeerAvatar) => {
+    setLocalAvatar(avatar);
+    setBuilderOpen(false);
+    rememberAvatar(avatar);
+    if (!sessionToken) return;
+    setPlayerAvatar({ gameCode, playerId: player.id, sessionToken, avatar }).catch((err) => {
+      if (import.meta.env.DEV) console.error("setPlayerAvatar failed", err);
+    });
+  };
+
+  if (builderOffered && (builderOpen || !builtAvatar)) {
+    return (
+      <div className="pv-builder-screen">
+        <BeerBuilder
+          initial={builtAvatar ?? readLastAvatar() ?? myAvatar}
+          heading={builtAvatar ? "Edit your beer" : `Build your beer, ${player.name}`}
+          doneLabel={builtAvatar ? "Save" : "Pour it!"}
+          onDone={saveAvatar}
+          onCancel={builtAvatar ? () => setBuilderOpen(false) : undefined}
+        />
+        <p className="pv-builder-note">
+          Your beer is how your classmates see you in the lobby. Pick anything, or press Surprise me.
+        </p>
+      </div>
+    );
+  }
+
+  if (tutorialOffered && (tutorialReopened || !tutorialStatus)) {
+    return (
+      <TutorialScreen
+        playerName={player.name}
+        avatar={myAvatar}
+        note="your instructor will start the game soon"
+        onDone={() => closeTutorial("done")}
+        onSkip={() => closeTutorial("skipped")}
+      />
+    );
+  }
+
+  const shelfEntries = roster.filter((p) => gameStatus === "lobby" || !p.teamId);
+  const lobbyBeer = (
+    <div className="pv-lobby-me">
+      <BeerAvatarView avatar={myAvatar} size={120} />
+      {builderOffered && (
+        <button type="button" className="btn-link" onClick={() => setBuilderOpen(true)}>
+          Edit my beer
+        </button>
+      )}
+    </div>
+  );
+  const shelf =
+    shelfEntries.length > 0 ? (
+      <div className="pv-lobby-shelf">
+        <h3>
+          {gameStatus === "lobby" ? "Who's here" : "Also waiting"} ({shelfEntries.length})
+        </h3>
+        <BarShelf entries={shelfEntries} meId={player.id} beerSize={56} />
+      </div>
+    ) : null;
+
+  const tutorialLine = tutorialOffered ? (
+    <p className="pv-tutorial-line">
+      {tutorialStatus === "done" ? "✔ You finished the tutorial. " : "You skipped the tutorial. "}
+      <button type="button" className="btn-link" onClick={() => setTutorialReopened(true)}>
+        {tutorialStatus === "done" ? "Do it again" : "Take the tutorial"}
+      </button>
+    </p>
+  ) : null;
+
   if (gameStatus === "lobby") {
     return (
       <div
         className="pv-waiting-screen"
         style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9)), url(${waitingBg})` }}
       >
+        {lobbyBeer}
         <h2>Lobby</h2>
         <p>
           Hi <strong>{player.name}</strong>, you have joined game{" "}
           <code>{gameCode}</code>.
         </p>
         <p>The host is still setting up teams. Please wait until the game starts.</p>
+        {tutorialLine}
+        {shelf}
       </div>
     );
   }
@@ -222,12 +382,15 @@ const PlayerView: React.FC = () => {
           </>
         ) : (
           <>
+            {lobbyBeer}
             <h2>Waiting for a seat…</h2>
             <p>
               Hi <strong>{player.name}</strong>, the game has already started. Your
               instructor will place you on a team shortly. Keep this page open;
               it will switch to your team automatically.
             </p>
+            {tutorialLine}
+            {shelf}
           </>
         )}
       </div>
@@ -235,8 +398,25 @@ const PlayerView: React.FC = () => {
   }
 
   if (isGameOverForPlayer) {
+    // The team's four beers: students' own, robots get a stable random beer.
+    const seats: CheersSeat[] | null = team
+      ? ROLES.map((role) => {
+          const seat = team.stages[role];
+          const mate = seat.playerId ? roster.find((p) => p.id === seat.playerId) : undefined;
+          if (seat.isRobot || !seat.playerId) {
+            return { id: `${team.id}-${role}`, label: `Robot ${ROLE_LABELS[role].toLowerCase()}`, avatar: null };
+          }
+          const isMe = seat.playerId === player.id;
+          return {
+            id: seat.playerId,
+            label: isMe ? "You" : mate?.name ?? seat.playerName ?? ROLE_LABELS[role],
+            avatar: isMe ? myAvatar : mate?.avatar ?? null,
+          };
+        })
+      : null;
     return (
       <div className="pv-game-over">
+        {seats && <CheersClink seats={seats} />}
         <h2>{round > 1 ? `Round ${round} over` : "Game over"}</h2>
         <p>
           Thank you for playing, <strong>{player.name}</strong>.
@@ -291,6 +471,7 @@ const PlayerView: React.FC = () => {
       connectionHealthy={!isDisconnected}
       showDisconnectOverlay={isDisconnected}
       orderError={orderError}
+      avatar={myAvatar}
     />
   );
 };
@@ -305,9 +486,13 @@ interface PlayerBoardProps {
   connectionHealthy: boolean;
   showDisconnectOverlay: boolean;
   orderError?: string | null;
+  /** Called each time the week's animation finishes and an order can be placed (tutorial). */
+  onReadyToOrder?: (week: number) => void;
+  /** The player's beer, shown next to the team name. */
+  avatar?: BeerAvatar | null;
 }
 
-const PlayerBoard: React.FC<PlayerBoardProps> = ({
+export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   team,
   role,
   playerName,
@@ -317,6 +502,8 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
   connectionHealthy,
   showDisconnectOverlay,
   orderError,
+  onReadyToOrder,
+  avatar = null,
 }) => {
   const me = team.stages[role];
   const week = team.currentWeek;
@@ -406,6 +593,12 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
     downDelay1: partnerDownstream ? partnerDownstream.delay1 : 0,
     downDelay2: partnerDownstream ? partnerDownstream.delay2 : 0,
   });
+
+  // Told when this week's animation has finished and ordering opens (tutorial).
+  const onReadyToOrderRef = useRef(onReadyToOrder);
+  useEffect(() => {
+    onReadyToOrderRef.current = onReadyToOrder;
+  }, [onReadyToOrder]);
 
   // Animations are disabled in the very first round (week 1)
   const animationsEnabled = week > 1;
@@ -572,6 +765,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
 
       setPhase(0);
       setCanOrder(true);
+      onReadyToOrderRef.current?.(week);
       setOrderInput("");
       setShowIncomingOrder(true);
       setTruckPhase(null);
@@ -706,6 +900,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
           animateNumber(0, targetInvCost, 500, setDisplayInvCost);
           animateNumber(0, targetBacklogCost, 500, setDisplayBacklogCost);
           setCanOrder(true);
+          onReadyToOrderRef.current?.(week);
         }
       }, phaseDuration * index);
       handles.push(t);
@@ -832,10 +1027,15 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
   return (
     <div className="pv-board">
       <header className="pv-header">
-        <div>
+        <div data-tour="identity">
           <div className="pv-header-subtitle">Beer Distribution Game</div>
           <h2 className="pv-header-team">
-            🍺 Team <span className="pv-header-team-name">{team.name}</span>
+            {avatar ? (
+              <BeerAvatarView avatar={avatar} size={44} className="pv-header-avatar" />
+            ) : (
+              "🍺"
+            )}{" "}
+            Team <span className="pv-header-team-name">{team.name}</span>
           </h2>
           <div className="pv-header-role">
             You are the <strong>{role}</strong>
@@ -844,7 +1044,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
             Player: <strong>{playerName}</strong>
           </div>
         </div>
-        <section className={`pv-meter${meterBlinkOn && isLastUndecidedHuman ? " pv-meter--urgent" : ""}`}>
+        <section data-tour="meter" className={`pv-meter${meterBlinkOn && isLastUndecidedHuman ? " pv-meter--urgent" : ""}`}>
           <div className="pv-meter-title">Team decisions this week</div>
           <div className="pv-meter-count">
             {progressNumerator}/{progressDenominator} submitted
@@ -861,7 +1061,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
             </div>
           )}
         </section>
-        <div className="pv-costs">
+        <div className="pv-costs" data-tour="costs">
           <div>
             <strong>Your cumulative cost up to this week:</strong>{" "}
             ${myCumulativeCost.toFixed(2)}
@@ -879,13 +1079,13 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
         </div>
       </header>
 
-      <div className="pv-week-banner">Week {week}</div>
+      <div className="pv-week-banner" data-tour="week">Week {week}</div>
 
-      <main className="pv-main">
+      <main className="pv-main" data-tour="board">
         <section className="pv-board-section">
           {/* Top row: orders */}
           <div className="pv-board-row">
-            <div className="pv-card">
+            <div className="pv-card" data-tour="incoming">
               <div className="pv-card-label">Incoming Orders / Demand</div>
               <PostIt
                 label={incomingLabel}
@@ -905,7 +1105,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 hidden={hidePostItOrder}
               />
             </div>
-            <div className="pv-order-card">
+            <div className="pv-order-card" data-tour="order">
               <div className="pv-order-card-label">
                 Place your order for week {week}
               </div>
@@ -937,7 +1137,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
           {/* Middle: inventory with left & right pipelines */}
           <div className="pv-board-row pv-board-row--middle">
             {/* LEFT COLUMN: outgoing / downstream pipeline */}
-            <div className="pv-pipeline-col">
+            <div className="pv-pipeline-col" data-tour="outgoing">
               {role !== "retailer" && (
                 <>
                   <span className="pv-pipeline-title">Outgoing shipments</span>
@@ -959,7 +1159,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
             </div>
 
             {/* CENTER: inventory */}
-            <div className={`pv-inventory${phase === 1 || phase === 3 || phase === 4 ? " pv-inventory--active" : ""}`}>
+            <div data-tour="inventory" className={`pv-inventory${phase === 1 || phase === 3 || phase === 4 ? " pv-inventory--active" : ""}`}>
               <div className="pv-inventory-label">Inventory</div>
               <div className="pv-inventory-value">
                 <span className="pv-inventory-icon">
@@ -980,7 +1180,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
             </div>
 
             {/* RIGHT COLUMN: incoming pipeline */}
-            <div className="pv-pipeline-col">
+            <div className="pv-pipeline-col" data-tour="pipeline">
               <span className="pv-pipeline-title">
                 {isFactory ? "Production pipeline" : "Incoming shipments"}
               </span>
@@ -1019,6 +1219,7 @@ const PlayerBoard: React.FC<PlayerBoardProps> = ({
       </main>
 
       <div
+        data-tour="banner"
         className="pv-banner"
         style={{ opacity: bannerText ? (blinkOn ? 1 : 0.25) : 0 }}
       >

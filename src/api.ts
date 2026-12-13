@@ -1,10 +1,12 @@
 import { HttpsCallableResult, httpsCallable } from "firebase/functions";
 import { signInAnonymously } from "firebase/auth";
 import { auth, functions } from "./firebase";
-import { GameConfig } from "./logic/gameModel";
+import { GameConfig, Role, TutorialStatus } from "./logic/gameModel";
+import { BeerAvatar } from "./logic/avatar";
 
 let pendingAnon: Promise<unknown> | null = null;
-async function ensurePlayerAuth() {
+/** Signs in anonymously unless someone is already signed in. */
+export async function ensurePlayerAuth() {
   if (auth.currentUser) {
     return;
   }
@@ -164,4 +166,74 @@ export async function heartbeatPlayer(input: {
 }) {
   await ensurePlayerAuth();
   return unwrap(await heartbeatPlayerFn(input));
+}
+
+const setTutorialStatusFn = httpsCallable<
+  { gameCode: string; playerId: string; sessionToken: string; status: TutorialStatus },
+  { ok: boolean; status: TutorialStatus }
+>(functions, "setTutorialStatus");
+
+export async function setTutorialStatus(input: {
+  gameCode: string;
+  playerId: string;
+  sessionToken: string;
+  status: TutorialStatus;
+}) {
+  await ensurePlayerAuth();
+  return unwrap(await setTutorialStatusFn(input));
+}
+
+const setPlayerAvatarFn = httpsCallable<
+  { gameCode: string; playerId: string; sessionToken: string; avatar: BeerAvatar },
+  { ok: boolean; avatar: BeerAvatar }
+>(functions, "setPlayerAvatar");
+
+export async function setPlayerAvatar(input: {
+  gameCode: string;
+  playerId: string;
+  sessionToken: string;
+  avatar: BeerAvatar;
+}) {
+  await ensurePlayerAuth();
+  return unwrap(await setPlayerAvatarFn(input));
+}
+
+export interface PracticeStartResponse {
+  runId: string;
+  seed: number;
+  role: Role;
+}
+
+export interface PracticeSubmitResponse {
+  chainCost: number;
+  ownCost: number;
+  benchmarkCost: number;
+  score: number;
+  rank: number;
+  totalForRole: number;
+}
+
+const startPracticeGameFn = httpsCallable<{ role: Role }, PracticeStartResponse>(
+  functions,
+  "startPracticeGame"
+);
+
+const submitPracticeScoreFn = httpsCallable<
+  { runId: string; orders: number[]; name: string; avatar?: BeerAvatar },
+  PracticeSubmitResponse
+>(functions, "submitPracticeScore");
+
+export async function startPracticeGame(input: { role: Role }) {
+  await ensurePlayerAuth();
+  return unwrap(await startPracticeGameFn(input));
+}
+
+export async function submitPracticeScore(input: {
+  runId: string;
+  orders: number[];
+  name: string;
+  avatar?: BeerAvatar;
+}) {
+  await ensurePlayerAuth();
+  return unwrap(await submitPracticeScoreFn(input));
 }

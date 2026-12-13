@@ -37,3 +37,8 @@ dist-ssr
 
 # Robot calibration data exported from Firestore (anonymised, local only)
 scripts/robot-calibration/data/
+
+# Copied from src/logic before each functions build (scripts/sync-shared-logic.mjs)
+functions/src/shared/
+
+.lottie-search.json

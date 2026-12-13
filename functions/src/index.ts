@@ -6,6 +6,8 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret } from "firebase-functions/params";
 import * as logger from "firebase-functions/logger";
 import { CloudBillingClient } from "@google-cloud/billing";
+import { scorePractice, validatePracticeOrders, PRACTICE_WEEKS } from "./shared/practice";
+import { avatarOrDefault, sanitizeAvatar } from "./shared/avatar";
 
 admin.initializeApp();
 
@@ -53,6 +55,8 @@ interface GameConfigInput {
   displayUpstreamBackorders?: boolean;
   robotStyle?: string;
   maxOrder?: number;
+  tutorial?: boolean;
+  avatars?: boolean;
 }
 
 function normalizeName(raw: string): string {
@@ -112,6 +116,8 @@ function sanitizeConfig(input?: GameConfigInput) {
     displayUpstreamBackorders: Boolean(input?.displayUpstreamBackorders),
     robotStyle: input?.robotStyle === "steady" ? "steady" : "human",
     maxOrder: maxOrderOf(input?.maxOrder),
+    tutorial: input?.tutorial !== false,
+    avatars: input?.avatars !== false,
   };
 }
 
@@ -1303,6 +1309,179 @@ export const submitPlayerOrder = onCall({ enforceAppCheck: true, maxInstances: 1
   return { ok: true };
 });
 
+// ---- practice mode -------------------------------------------------------------
+// Anyone (anonymous sign-in) can play a solo practice game in the browser. The
+// server only hands out the random seed and, when the player submits a name,
+// replays the whole game from the seed and their orders to compute the score,
+// so leaderboard entries cannot be faked from the browser.
+
+const PRACTICE_ROLES: Role[] = ["retailer", "wholesaler", "distributor", "factory"];
+const PRACTICE_NAME_MAX = 20;
+const PRACTICE_RUN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Words that may not appear anywhere in a leaderboard name. */
+const BLOCKED_NAME_PARTS = ["fuck", "shit", "cunt", "nigg", "fagg", "whore", "hitler", "nazi", "porn"];
+/** Words that may not be a whole word of a leaderboard name. */
+const BLOCKED_NAME_WORDS = new Set([
+  "fag", "rape", "rapist", "slut", "bitch", "dick", "cock", "pussy", "penis", "ass",
+  "asshole", "cum", "sex", "kkk", "retard",
+]);
+
+function cleanPracticeName(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Please enter a name.");
+  }
+  const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > PRACTICE_NAME_MAX) {
+    throw new HttpsError("invalid-argument", `Names must be 1 to ${PRACTICE_NAME_MAX} characters.`);
+  }
+  if (!/^[\p{L}\p{N} .'_-]+$/u.test(name)) {
+    throw new HttpsError("invalid-argument", "Names may only use letters, numbers, spaces and . ' _ -");
+  }
+  const flat = name
+    .toLowerCase()
+    .replace(/0/g, "o")
+    .replace(/1/g, "i")
+    .replace(/3/g, "e")
+    .replace(/4/g, "a")
+    .replace(/5/g, "s")
+    .replace(/7/g, "t");
+  const squashed = flat.replace(/[^\p{L}]/gu, "");
+  const words = flat.split(/[^\p{L}]+/u).filter(Boolean);
+  if (BLOCKED_NAME_PARTS.some((part) => squashed.includes(part)) || words.some((w) => BLOCKED_NAME_WORDS.has(w))) {
+    throw new HttpsError("invalid-argument", "Please choose a different name.");
+  }
+  return name;
+}
+
+export const startPracticeGame = onCall({ enforceAppCheck: true, maxInstances: 100 }, async (request) => {
+  const uid = requireAuthUid(request);
+  await enforceRateLimit(uid, "startPracticeGame", 60, 60 * 60);
+  const role = request.data?.role;
+  if (!PRACTICE_ROLES.includes(role)) {
+    throw new HttpsError("invalid-argument", "Choose a role to play.");
+  }
+  const seed = crypto.randomBytes(4).readUInt32BE(0);
+  const ref = db.collection("practiceRuns").doc();
+  await ref.set({
+    uid,
+    role,
+    seed,
+    submitted: false,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAtMs: Date.now(),
+  });
+  return { runId: ref.id, seed, role };
+});
+
+export const submitPracticeScore = onCall({ enforceAppCheck: true, maxInstances: 100 }, async (request) => {
+  const uid = requireAuthUid(request);
+  await enforceRateLimit(uid, "submitPracticeScore", 20, 60 * 60);
+  const runId = typeof request.data?.runId === "string" ? request.data.runId.trim() : "";
+  if (!runId || runId.includes("/")) {
+    throw new HttpsError("invalid-argument", "runId is required.");
+  }
+  const name = cleanPracticeName(request.data?.name);
+  const orders = request.data?.orders;
+  const ordersProblem = validatePracticeOrders(orders);
+  if (ordersProblem) {
+    throw new HttpsError("invalid-argument", ordersProblem);
+  }
+
+  const runRef = db.collection("practiceRuns").doc(runId);
+  const runSnap = await runRef.get();
+  if (!runSnap.exists) {
+    throw new HttpsError("not-found", "This practice game has expired. Please play a new one.");
+  }
+  const run = runSnap.data() as { uid?: string; role?: Role; seed?: number; submitted?: boolean };
+  if (run.uid !== uid || !run.role || typeof run.seed !== "number") {
+    throw new HttpsError("permission-denied", "This practice game belongs to someone else.");
+  }
+  if (run.submitted) {
+    throw new HttpsError("already-exists", "This game is already on the leaderboard.");
+  }
+
+  const role = run.role;
+  const result = scorePractice(runId, run.seed, role, orders as number[]);
+  const scoreRef = db.collection("practiceScores").doc(runId);
+
+  await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(runRef);
+    if (fresh.data()?.submitted) {
+      throw new HttpsError("already-exists", "This game is already on the leaderboard.");
+    }
+    tx.update(runRef, { submitted: true });
+    tx.set(scoreRef, {
+      name,
+      role,
+      score: result.score,
+      chainCost: result.chainCost,
+      ownCost: result.ownCost,
+      benchmarkCost: result.benchmarkCost,
+      avatar: avatarOrDefault(request.data?.avatar, runId),
+      nWeeks: PRACTICE_WEEKS,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  });
+
+  const scores = db.collection("practiceScores");
+  const [better, total] = await Promise.all([
+    scores.where("role", "==", role).where("score", ">", result.score).count().get(),
+    scores.where("role", "==", role).count().get(),
+  ]);
+
+  return {
+    ...result,
+    rank: better.data().count + 1,
+    totalForRole: total.data().count,
+  };
+});
+
+/**
+ * A student finished or skipped the tutorial. Shown to the instructor in the
+ * lobby. A finished tutorial is never downgraded to skipped (a student who
+ * redoes it and then skips still counts as done).
+ */
+export const setTutorialStatus = onCall({ enforceAppCheck: true, maxInstances: 100 }, async (request) => {
+  const callerUid = requireAuthUid(request);
+  await enforceRateLimit(callerUid, "setTutorialStatus", 20, 60);
+  const gameCode = parseGameCode(request.data?.gameCode);
+  const playerId = typeof request.data?.playerId === "string" ? request.data.playerId.trim() : "";
+  const sessionToken =
+    typeof request.data?.sessionToken === "string" ? request.data.sessionToken.trim() : "";
+  const status = request.data?.status;
+  if (!playerId || !sessionToken || (status !== "done" && status !== "skipped")) {
+    throw new HttpsError("invalid-argument", "playerId, sessionToken and status are required.");
+  }
+
+  const validated = await validatePlayerToken({ gameCode, playerId, sessionToken });
+  if (status === "skipped" && validated.playerData.tutorial === "done") {
+    return { ok: true, status: "done" };
+  }
+  await validated.playerRef.update({
+    tutorial: status,
+    tutorialAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { ok: true, status };
+});
+
+/** A student saved the beer avatar they built. Only fixed options are accepted. */
+export const setPlayerAvatar = onCall({ enforceAppCheck: true, maxInstances: 100 }, async (request) => {
+  const callerUid = requireAuthUid(request);
+  await enforceRateLimit(callerUid, "setPlayerAvatar", 20, 60);
+  const gameCode = parseGameCode(request.data?.gameCode);
+  const playerId = typeof request.data?.playerId === "string" ? request.data.playerId.trim() : "";
+  const sessionToken =
+    typeof request.data?.sessionToken === "string" ? request.data.sessionToken.trim() : "";
+  const avatar = sanitizeAvatar(request.data?.avatar);
+  if (!playerId || !sessionToken || !avatar) {
+    throw new HttpsError("invalid-argument", "playerId, sessionToken and a valid avatar are required.");
+  }
+  const validated = await validatePlayerToken({ gameCode, playerId, sessionToken });
+  await validated.playerRef.update({ avatar });
+  return { ok: true, avatar };
+});
+
 interface BudgetNotificationPayload {
   costAmount?: number;
   budgetAmount?: number;
@@ -1459,5 +1638,23 @@ export const cleanupExpiredSessions = onSchedule("every monday 03:00", async () 
     }
   }
 
-  logger.info("Expired session cleanup complete", { deleted });
+  // Practice runs only matter until the player submits a score.
+  let deletedPracticeRuns = 0;
+  const practiceCutoff = Date.now() - PRACTICE_RUN_TTL_MS;
+  while (true) {
+    const stale = await db
+      .collection("practiceRuns")
+      .where("createdAtMs", "<", practiceCutoff)
+      .limit(400)
+      .get();
+    if (stale.empty) {
+      break;
+    }
+    const batch = db.batch();
+    stale.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    deletedPracticeRuns += stale.size;
+  }
+
+  logger.info("Expired session cleanup complete", { deleted, deletedPracticeRuns });
 });

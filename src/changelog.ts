@@ -20,6 +20,49 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.4",
+    date: "2026-12-13",
+    summary: "Beer avatars, a hands-on tutorial for students, and a practice mode anyone can play without a session.",
+    changes: [
+      {
+        kind: "new",
+        text: "Beer avatars. Right after joining a session, students build their own beer: the glass (from a pint to Das Boot), the beer style (Pilsner to Stout and Kriek), haze, foam, how full it is and the bubbles. Or they press \"Surprise me\". They can change it any time while they wait. It only takes a few seconds and is entirely optional: students who skip it get a random beer.",
+      },
+      {
+        kind: "new",
+        text: "Bar shelf in the lobby. Everyone's beers line up on a shelf with their names as students join, both on students' waiting screens and in your lobby panel (nice on the projector). Each student's beer also appears next to their team name during the game, and when a team finishes, its four beers clink together: \"Cheers!\" Robot players get a beer too.",
+      },
+      {
+        kind: "new",
+        text: "A new session setting, \"Let students build a beer avatar\", turns the beer builder off; everyone then gets a random beer. It is on by default.",
+      },
+      {
+        kind: "new",
+        text: "Student tutorial. While students wait in the lobby (or for a seat), they get a short hands-on tour of the game screen on a practice board: what each part shows, how costs work, and placing an order. It explains the screen and the rules only, with no tips on how much to order, so it doesn't give away the lesson of the game. Students can skip it, and can take it again from the waiting screen.",
+      },
+      {
+        kind: "new",
+        text: "In the lobby, a new Tutorial column shows whether each student has finished it, skipped it, or not yet, with a count at the top. Students waiting for a seat show their tutorial status too. If you start the game while some students are still in the tutorial, you are asked to confirm first. The tutorial status is also included in the players file of the session download.",
+      },
+      {
+        kind: "new",
+        text: "A new session setting, \"Offer students a tutorial\", turns the tutorial off. It is on by default, including for sessions you already created.",
+      },
+      {
+        kind: "new",
+        text: "Practice game on the home page. Anyone can play right away, with no session code and no sign-up: they choose to be the retailer, wholesaler, distributor or factory, and robot players who order like typical students run the other three stages. A practice game lasts 30 weeks with the usual costs ($0.50 per unit in stock, $1.00 per unit on backlog). Useful for students to warm up before class or to replay the game afterwards. The practice page offers the same tutorial as class sessions.",
+      },
+      {
+        kind: "new",
+        text: "Customer demand in practice games is different every time: it starts at 4 a week, then jumps to a new level (6 to 12) somewhere in weeks 5 to 8, sometimes shifts again later, and varies a little from week to week. Players only see the full demand pattern at the end.",
+      },
+      {
+        kind: "new",
+        text: "Practice leaderboard, one per role. Because demand differs between games, players are ranked by how much cheaper their whole supply chain was than a typical student team facing the same demand, not by raw cost. Players can add their name, and their beer, at the end of a game. Admins can remove entries from the leaderboard.",
+      },
+    ],
+  },
+  {
     version: "1.3",
     date: "2026-12-13",
     summary: "Customer demand now rises in week 5, as in the classic Beer Game.",

@@ -96,6 +96,15 @@ service cloud.firestore {
       }
     }
 
+    // Practice-mode leaderboard: written only by the submitPracticeScore
+    // function (which replays the game to compute the score). Anyone signed in,
+    // including anonymous players, can read it; admins can remove entries.
+    match /practiceScores/{scoreId} {
+      allow get, list: if signedIn();
+      allow delete: if isAdmin();
+      allow create, update: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

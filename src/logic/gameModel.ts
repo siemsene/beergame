@@ -21,7 +21,24 @@ export interface GameConfig {
   robotStyle?: "human" | "steady";
   /** Most a player or robot can order in one week (default 200). */
   maxOrder?: number;
+  /** Offer students the hands-on tutorial while they wait (default on). */
+  tutorial?: boolean;
+  /** Let students build their own beer avatar (default on; off = random beers). */
+  avatars?: boolean;
 }
+
+/** Whether students build their own beer; sessions saved before the setting existed allow it. */
+export function avatarsEnabledOf(config: Pick<GameConfig, "avatars"> | null | undefined): boolean {
+  return config?.avatars !== false;
+}
+
+/** Whether students are offered the tutorial; sessions saved before the setting existed get it. */
+export function tutorialEnabledOf(config: Pick<GameConfig, "tutorial"> | null | undefined): boolean {
+  return config?.tutorial !== false;
+}
+
+/** How far a student got with the tutorial: finished it, or skipped it. */
+export type TutorialStatus = "done" | "skipped";
 
 export interface WeekRecord {
   week: number;
@@ -81,6 +98,8 @@ export function defaultConfig(): GameConfig {
     displayUpstreamBackorders: false,
     robotStyle: "human",
     maxOrder: 200,
+    tutorial: true,
+    avatars: true,
   };
 }
 
