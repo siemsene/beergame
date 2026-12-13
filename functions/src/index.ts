@@ -53,6 +53,7 @@ interface GameConfigInput {
   customerDemand?: number[];
   extraOrderDelay?: boolean;
   displayUpstreamBackorders?: boolean;
+  showInventoryPosition?: boolean;
   robotStyle?: string;
   maxOrder?: number;
   tutorial?: boolean;
@@ -114,6 +115,7 @@ function sanitizeConfig(input?: GameConfigInput) {
     customerDemand,
     extraOrderDelay: Boolean(input?.extraOrderDelay),
     displayUpstreamBackorders: Boolean(input?.displayUpstreamBackorders),
+    showInventoryPosition: Boolean(input?.showInventoryPosition),
     robotStyle: input?.robotStyle === "steady" ? "steady" : "human",
     maxOrder: maxOrderOf(input?.maxOrder),
     tutorial: input?.tutorial !== false,

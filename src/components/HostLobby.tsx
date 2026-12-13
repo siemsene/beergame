@@ -298,6 +298,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
         : Array.from({ length: nWeeks }, (_, i) => cfg.customerDemand?.[i] ?? (i < 4 ? 4 : 8)),
       extraOrderDelay: Boolean(cfg.extraOrderDelay),
       displayUpstreamBackorders: Boolean(cfg.displayUpstreamBackorders),
+      showInventoryPosition: Boolean(cfg.showInventoryPosition),
       robotStyle: robotStyleOf(cfg),
       maxOrder: maxOrderOf(cfg),
       tutorial: tutorialEnabledOf(cfg),
@@ -969,6 +970,17 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               />
               Show upstream backorders
             </label>
+            <label className="checkbox-control" htmlFor="cfg-inventory-position">
+              <input
+                id="cfg-inventory-position"
+                type="checkbox"
+                checked={Boolean(configDraft.showInventoryPosition)}
+                onChange={(e) =>
+                  setConfigDraft((p) => ({ ...p, showInventoryPosition: e.target.checked }))
+                }
+              />
+              Show inventory position
+            </label>
             <label className="checkbox-control" htmlFor="cfg-tutorial">
               <input
                 id="cfg-tutorial"
@@ -989,7 +1001,10 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             </label>
           </div>
           <p className="field-help">
-            The tutorial is a short hands-on tour of the game screen that students can take while they
+            Inventory position shows each student their inventory minus backlog plus everything they
+            have on order but not yet received. Students usually lose track of what is already on its
+            way, which is a big cause of the bullwhip effect, so try it as a change for a second round and
+            compare. The tutorial is a short hands-on tour of the game screen that students can take while they
             wait for the game to start (or for a seat). They can skip it. It explains the screen and the
             rules only, with no tips on how much to order. With beer avatars on, students first pick a
             glass, beer, foam and fill level; they show up on the lobby&apos;s bar shelf. With it off,
@@ -1440,6 +1455,7 @@ function describeRoundSettings(cfg: GameConfig): string {
     `${cfg.nWeeks} weeks`,
     cfg.extraOrderDelay ? "extra order delay on" : "no extra order delay",
     cfg.displayUpstreamBackorders ? "upstream backorders shown" : "upstream backorders hidden",
+    cfg.showInventoryPosition ? "inventory position shown" : "inventory position hidden",
     robotStyleOf(cfg) === "steady" ? "steady robots" : "student-like robots",
     `orders up to ${maxOrderOf(cfg)} per week`,
   ].join(" · ");

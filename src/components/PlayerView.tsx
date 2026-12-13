@@ -13,6 +13,8 @@ import {
 } from "../logic/gameModel";
 import { BeerAvatar, randomAvatar, sanitizeAvatar } from "../logic/avatar";
 import { readLastAvatar, rememberAvatar } from "../utils/avatarStorage";
+import { counterSteps } from "../utils/counterSteps";
+import { inventoryPosition } from "../logic/inventoryPosition";
 import { isUnusuallyLarge, maxOrderOf, OrderContext } from "../logic/orderLimits";
 import { heartbeatPlayer, setPlayerAvatar, setTutorialStatus, submitPlayerOrder } from "../api";
 import waitingBg from "../waitingscreen.webp";
@@ -611,22 +613,17 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
     setter: (val: number) => void,
     handles: number[]
   ) => {
-    if (from === to) {
+    const values = counterSteps(from, to);
+    if (values.length === 0) {
       setter(to);
       return;
     }
-    let current = from;
-    setter(current);
-    const dir = from < to ? 1 : -1;
+    setter(from);
+    let i = 0;
     const id = window.setInterval(() => {
-      current += dir;
-      if ((dir > 0 && current >= to) || (dir < 0 && current <= to)) {
-        current = to;
-        setter(current);
-        window.clearInterval(id);
-      } else {
-        setter(current);
-      }
+      setter(values[i]);
+      i += 1;
+      if (i >= values.length) window.clearInterval(id);
     }, stepMs);
     handles.push(id);
   };
@@ -1009,6 +1006,10 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   const showUpstreamBackorders =
     !!config.displayUpstreamBackorders && upstreamBacklog > 0;
 
+  // Inventory position, if the instructor turned it on. Revealed with the
+  // costs once the week's animation is done, so it never runs ahead of the board.
+  const position = config.showInventoryPosition ? inventoryPosition(team, role, config) : null;
+
   const hasBacklog = displayBacklog > 0;
   const isOverstocked = displayInventory > OVERSTOCK_THRESHOLD;
   const hasValidOrder = orderInput.trim() !== "" && !Number.isNaN(Number(orderInput));
@@ -1199,6 +1200,28 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
               <TruckLane progress={truckProgress} visible={truckPhase === "receiving"} />
             </div>
           </div>
+
+          {position && (
+            <div className="pv-inventory-position" data-tour="position" aria-live="polite">
+              <div className="pv-inventory-position-title">Your inventory position</div>
+              {canOrder ? (
+                <>
+                  <div className="pv-inventory-position-value">{position.position}</div>
+                  <div className="pv-inventory-position-formula">
+                    {position.inventory} in stock − {position.backlog} backlog + {position.onOrder}{" "}
+                    {isFactory ? "being brewed" : "on order"}
+                  </div>
+                  <div className="pv-inventory-position-note">
+                    {isFactory
+                      ? "Being brewed: beer you asked your brewery for that is not in stock yet."
+                      : "On order: everything you ordered that has not arrived yet, including what your supplier still owes you."}
+                  </div>
+                </>
+              ) : (
+                <div className="pv-inventory-position-value">…</div>
+              )}
+            </div>
+          )}
 
           {showUpstreamBackorders && partnerUpstream && (
             <div className="pv-upstream-backorder">

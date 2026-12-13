@@ -27,9 +27,10 @@ const MIN_PLAYERS = 30; // below this, keep the published estimates
 const MIN_ROLE_PLAYERS = 10; // below this, a role uses the shared pool
 const SHRINK_K = 15; // weeks of evidence that count as much as the typical student's fit
 const MAX_PLAUSIBLE_ORDER = 1000; // teams with a larger order are left out of the fit
-const STERMAN = { theta: 0.36, alpha: 0.26, beta: 0.34, stockTarget: 17, smoothing: 0, noise: 0.35 };
+const STERMAN = { theta: 0.36, alpha: 0.26, beta: 0.34, stockTarget: 17, smoothing: 0, noise: 0.35, repeat: 0, passThrough: 0 };
+const MIN_RULE_WEEKS = 8; // fewer weeks off habit than this: fit the rule on all weeks
 const MAX_TARGET = 300;
-const PARAMS = ["theta", "alpha", "beta", "stockTarget", "smoothing", "noise"];
+const PARAMS = ["theta", "alpha", "beta", "stockTarget", "smoothing", "noise", "repeat", "passThrough"];
 
 const THETAS = range(0, 1, 0.1);
 const SMOOTHINGS = range(0, 0.9, 0.1);
@@ -46,13 +47,22 @@ const logic = await loadGameLogic();
 const data = loadData();
 
 // ---- 1. replay teams ---------------------------------------------------------
+// Before version 1.3 the engine read customer demand one week early (week 5's
+// demand in week 4, and 4 in the final week, past the end of the schedule).
+// Shift the schedule so today's engine replays those games exactly.
+function replayConfig(config) {
+  if ((data.exportedOn ?? "") >= "2026-12-13T19") return config; // exported after the fix
+  const d = config.customerDemand;
+  return { ...config, customerDemand: [...d.slice(1), 4] };
+}
+
 const players = []; // { key, role, obs: [{ observed, netStock, supplyLine, order }] }
 let teamsReplayed = 0;
 let teamsSkipped = 0;
 let teamsImplausible = 0;
 
 for (const round of data.rounds) {
-  const config = round.config;
+  const config = replayConfig(round.config);
   for (const t of round.teams) {
     let team = logic.createInitialTeamState(t.key, t.key);
     const weeks = t.weeksPlayed;
@@ -92,9 +102,22 @@ for (const round of data.rounds) {
 }
 
 // ---- 2. fit ------------------------------------------------------------------
+// Each student's week is one of three things: repeating last week's order, passing
+// on the newest demand signal unchanged, or working out an order. The habit shares
+// are counted directly; the ordering rule is fitted to the other weeks only.
+function fit(all) {
+  const isRepeat = (o) => o.order === o.lastOrder;
+  const isPass = (o) => !isRepeat(o) && o.order === logic.latestDemand(o);
+  const repeat = all.filter(isRepeat).length / all.length;
+  const passThrough = all.filter(isPass).length / all.length;
+  const ruleWeeks = all.filter((o) => !isRepeat(o) && !isPass(o));
+  const rule = fitRule(ruleWeeks.length >= MIN_RULE_WEEKS ? ruleWeeks : all);
+  return { ...rule, repeat, passThrough, n: all.length };
+}
+
 // Least absolute deviations: finds each student's typical decision rule without
 // letting a few panic orders of 100+ dominate (as least squares would).
-function fit(obs) {
+function fitRule(obs) {
   const n = obs.length;
   const c = new Float64Array(n);
   const keep = new Float64Array(n);
@@ -154,7 +177,7 @@ function typical(fits) {
 const r2 = (x) => Math.round(x * 100) / 100;
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const fmt = (p) =>
-  `theta ${p.theta.toFixed(2)}  alpha ${p.alpha.toFixed(3)}  beta ${p.beta.toFixed(2)}  target ${p.stockTarget.toFixed(1)}  smoothing ${p.smoothing.toFixed(2)}  noise ${p.noise.toFixed(2)}${p.mae === undefined ? "" : `  avg miss ${p.mae.toFixed(1)}`}`;
+  `theta ${p.theta.toFixed(2)}  alpha ${p.alpha.toFixed(3)}  beta ${p.beta.toFixed(2)}  target ${p.stockTarget.toFixed(1)}  smoothing ${p.smoothing.toFixed(2)}  noise ${p.noise.toFixed(2)}  repeat ${p.repeat.toFixed(2)}  pass ${p.passThrough.toFixed(2)}${p.mae === undefined ? "" : `  avg miss ${p.mae.toFixed(1)}`}`;
 
 console.log(`Teams replayed: ${teamsReplayed} (skipped as inconsistent: ${teamsSkipped})`);
 console.log(`Teams left out for orders above ${MAX_PLAUSIBLE_ORDER}: ${teamsImplausible}`);
@@ -188,6 +211,8 @@ if (players.length >= MIN_PLAYERS) {
     stockTarget: Math.round(w * own.stockTarget + (1 - w) * base.stockTarget),
     smoothing: r2(w * own.smoothing + (1 - w) * base.smoothing),
     noise: Math.round(Math.min(1.5, Math.max(0.05, w * own.noise + (1 - w) * base.noise)) * 1000) / 1000,
+    repeat: r2(w * own.repeat + (1 - w) * base.repeat),
+    passThrough: r2(w * own.passThrough + (1 - w) * base.passThrough),
   });
   personas = { all: [], retailer: [], wholesaler: [], distributor: [], factory: [] };
   for (const own of fits) {
@@ -197,7 +222,7 @@ if (players.length >= MIN_PLAYERS) {
     personas[own.role].push(persona);
   }
   for (const role of ROLES) if (personas[role].length < MIN_ROLE_PLAYERS) personas[role] = [];
-  source = `fitted to ${players.length} players from past sessions, using Sterman's (1989) ordering rule plus order smoothing (least absolute deviations)`;
+  source = `fitted to ${players.length} players from past sessions: habits (repeat last order, pass on demand) plus Sterman's (1989) ordering rule with order smoothing (least absolute deviations)`;
   const q = (k) =>
     `p25 ${quantile(personas.all.map((x) => x[k]), 0.25).toFixed(2)}, median ${median(personas.all.map((x) => x[k])).toFixed(2)}, p75 ${quantile(personas.all.map((x) => x[k]), 0.75).toFixed(2)}`;
   console.log("\nPersona spread:");
@@ -225,7 +250,7 @@ console.log(
 );
 
 let noiseScale = 1;
-const SIMS = 1000;
+const SIMS = 4000; // team costs are heavy-tailed: 1,000 teams still leave the median +-8%
 async function robotMedian(scale) {
   const lg = await loadGameLogic(personasSource(personas, scale));
   const cfg = standardConfig(lg);
@@ -271,7 +296,7 @@ function personasSource(ps, scale, src = source, n = players.length) {
       : `[\n${arr
           .map(
             (p) =>
-              `    { theta: ${p.theta}, alpha: ${p.alpha}, beta: ${p.beta}, stockTarget: ${p.stockTarget}, smoothing: ${p.smoothing}, noise: ${p.noise} },`
+              `    { theta: ${p.theta}, alpha: ${p.alpha}, beta: ${p.beta}, stockTarget: ${p.stockTarget}, smoothing: ${p.smoothing}, noise: ${p.noise}, repeat: ${p.repeat}, passThrough: ${p.passThrough} },`
           )
           .join("\n")}\n  ]`;
   return `// src/logic/robotPersonas.ts
@@ -282,7 +307,8 @@ function personasSource(ps, scale, src = source, n = players.length) {
 // Source: ${src}.
 //   Sterman, J. D. (1989). Modeling managerial behavior: Misperceptions of
 //   feedback in a dynamic decision making experiment. Management Science 35(3).
-//   Typical student: theta ${r2(pooled.theta)}, alpha ${r2(pooled.alpha)}, beta ${r2(pooled.beta)}, stock target ${Math.round(pooled.stockTarget)}, smoothing ${r2(pooled.smoothing)}.
+//   Typical student: repeats last order ${Math.round(pooled.repeat * 100)}% of weeks, passes on demand ${Math.round(pooled.passThrough * 100)}%;
+//   otherwise theta ${r2(pooled.theta)}, alpha ${r2(pooled.alpha)}, beta ${r2(pooled.beta)}, stock target ${Math.round(pooled.stockTarget)}, smoothing ${r2(pooled.smoothing)}.
 
 export interface RobotPersona {
   /** Weight on the newest demand signal when updating the forecast (0..1). */
@@ -297,6 +323,10 @@ export interface RobotPersona {
   smoothing: number;
   /** Week-to-week randomness, relative to the size of the order (Laplace scale per unit of order + 4). */
   noise: number;
+  /** Share of weeks the player simply repeats last week's order. */
+  repeat: number;
+  /** Share of weeks the player passes on the newest demand signal unchanged. */
+  passThrough: number;
 }
 
 export interface RobotCalibration {

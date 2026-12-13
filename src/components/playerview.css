@@ -409,6 +409,40 @@
 }
 
 /* --- Upstream backorder card --- */
+.pv-inventory-position {
+  margin: 0.75rem auto 0;
+  width: calc((100% - 1.5rem) / 3);
+  min-width: 240px;
+  padding: 0.75rem;
+  border-radius: var(--pv-radius);
+  background: #eef6ff;
+  border: 1px solid #a9cbfa;
+  text-align: center;
+}
+
+.pv-inventory-position-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--pv-brown);
+}
+
+.pv-inventory-position-value {
+  font-size: 1.8rem;
+  font-weight: 800;
+  color: #102746;
+}
+
+.pv-inventory-position-formula {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pv-inventory-position-note {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: #4a5a75;
+}
+
 .pv-upstream-backorder {
   margin-left: auto;
   width: calc((100% - 1.5rem) / 3);
@@ -672,6 +706,7 @@
     margin-top: 0;
   }
 
+  .pv-inventory-position,
   .pv-upstream-backorder {
     width: 100%;
     margin-left: 0;

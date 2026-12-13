@@ -20,6 +20,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.5",
+    date: "2026-12-13",
+    summary: "Robot players that order more like real students, an optional inventory position display, and faster counters.",
+    changes: [
+      {
+        kind: "improved",
+        text: "Robot players now order more like real students. Looking again at past sessions showed that students mostly repeat last week's order or simply pass on what they were asked for, and only now and then change course, sometimes in a panic. The robots now do the same. Robot retailers in particular are much calmer than before; the bullwhip still builds up the chain. Robot teams still cost about as much as student teams. Practice-mode scores are measured against these new robots.",
+      },
+      {
+        kind: "new",
+        text: "A new session setting, \"Show inventory position\", shows each student their stock minus backlog plus everything they have on order but not yet received. Students who can see what is already on its way tend to over-order less, so it works well as a change for a second round to compare in the debrief. It is off by default.",
+      },
+      {
+        kind: "improved",
+        text: "The numbers on the game screen count up or down quickly even when they are large, instead of ticking one unit at a time, so they are always settled before students place their order.",
+      },
+    ],
+  },
+  {
     version: "1.4",
     date: "2026-12-13",
     summary: "Beer avatars, a hands-on tutorial for students, and a practice mode anyone can play without a session.",

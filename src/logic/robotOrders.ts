@@ -111,7 +111,17 @@ export function personaFor(teamId: string, role: Role, round: number): RobotPers
   return pool[Math.floor(rand() * pool.length)];
 }
 
-/** One human-like order for a robot seat. */
+/** The newest demand signal: the customer demand (retailer) or the incoming order. */
+export function latestDemand(f: OrderFeatures): number {
+  return f.observedDemand.length ? f.observedDemand[f.observedDemand.length - 1] : 4;
+}
+
+/**
+ * One human-like order for a robot seat. Students mostly act on habit: in many
+ * weeks they repeat last week's order, or simply pass on what they were asked
+ * for. Only in the other weeks do they work out an order (Sterman's rule plus
+ * randomness), which is where the panic orders come from.
+ */
 export function humanLikeOrder(
   team: TeamState,
   role: Role,
@@ -119,8 +129,12 @@ export function humanLikeOrder(
   round: number,
   persona: RobotPersona = personaFor(team.id, role, round)
 ): number {
-  const base = Math.max(0, anchorAndAdjust(orderFeatures(team, role, config), persona));
+  const f = orderFeatures(team, role, config);
   const rand = mulberry32(hashString(`order|${team.id}|${role}|${round}|${team.currentWeek}`));
+  const habit = rand();
+  if (habit < persona.repeat) return f.lastOrder;
+  if (habit < persona.repeat + persona.passThrough) return latestDemand(f);
+  const base = Math.max(0, anchorAndAdjust(f, persona));
   // Randomness grows with the size of the order, as it does for students.
   const scale = persona.noise * ROBOT_CALIBRATION.noiseScale * (base + NOISE_FLOOR);
   return Math.max(0, roundLikeAStudent(base + laplace(rand) * scale));

@@ -9,9 +9,16 @@ sessions, and regenerates `src/logic/robotPersonas.ts`.
 order smoothing:
 
 ```
-rule  = forecast + alpha * (stockTarget - netStock - beta * supplyLine)
-order = smoothing * lastOrder + (1 - smoothing) * rule + randomness
+with chance repeat:       order = lastOrder                 (habit: same as last week)
+with chance passThrough:  order = newest demand signal      (habit: pass it on)
+otherwise:
+  rule  = forecast + alpha * (stockTarget - netStock - beta * supplyLine)
+  order = smoothing * lastOrder + (1 - smoothing) * rule + randomness
 ```
+
+- habits: each student's share of weeks ordering exactly last week's order, and
+  exactly the incoming order (customer demand for the retailer). The rule is
+  fitted to the remaining weeks only.
 
 - forecast: exponential smoothing of incoming orders with weight `theta`.
 - randomness: Laplace-distributed, proportional to (order + 4), because students'
@@ -57,3 +64,21 @@ term. To pool terms, merge the `rounds` arrays of the exported files.
   Recalibrate once there are capped sessions to export.
 - Robots are only tuned against the standard setup (40 weeks, 0.5 / 1.0 costs,
   demand 4 then 8, no extra order delay).
+
+## Recalibration with habits (2026-12-13)
+
+- Before, robots had no habits and a noise multiplier of x2.23. Robot retailers
+  changed their order by a median 3 units a week (students: 1), passed demand
+  through in 5% of weeks (students: 20%), ordered zero twice as often, and their
+  late-game orders wandered around 4.5 instead of settling near demand (8).
+- Students repeat last week's order in ~40% of weeks and pass on the incoming
+  order in ~10% more. With these habits the noise multiplier drops to x1.38, and
+  robot retailers match students on pass-through (20% / 20%), big jumps (18% /
+  15%), zeros (17% / 13%) and persistence (0.66 / 0.68).
+- Upstream robots still swing about 1.5-2x more than students (order sd, peak
+  orders); team costs match at the median.
+- The exported games were played before version 1.3, when the engine read customer
+  demand one week early and used 4 in the last week; `fit.mjs` shifts the
+  schedule so the replay reproduces them exactly (all 109 teams replay).
+- Tuning uses 4,000 simulated teams: with 1,000, the robot median still varies by
+  about +-8% between seed sets.

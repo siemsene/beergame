@@ -17,6 +17,8 @@ export interface GameConfig {
   customerDemand: number[];
   extraOrderDelay: boolean;
   displayUpstreamBackorders?: boolean;
+  /** Show students their inventory position (inventory - backlog + on order). Default off. */
+  showInventoryPosition?: boolean;
   /** How robot seats order: like a typical student (default) or steady pass-through. */
   robotStyle?: "human" | "steady";
   /** Most a player or robot can order in one week (default 200). */
@@ -96,6 +98,7 @@ export function defaultConfig(): GameConfig {
     customerDemand,
     extraOrderDelay: false,
     displayUpstreamBackorders: false,
+    showInventoryPosition: false,
     robotStyle: "human",
     maxOrder: 200,
     tutorial: true,
