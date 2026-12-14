@@ -80,10 +80,22 @@ const joinOrResumePlayerFn = httpsCallable<
   JoinOrResumeResponse
 >(functions, "joinOrResumePlayer");
 
-const submitPlayerOrderFn = httpsCallable<
-  { gameCode: string; playerId: string; sessionToken: string; order: number },
-  { ok: boolean }
->(functions, "submitPlayerOrder");
+export interface SubmitOrderInput {
+  gameCode: string;
+  playerId: string;
+  sessionToken: string;
+  /** The student's own order; ignored when source is "advisor". */
+  order?: number;
+  /** "advisor": let the order advisor place this week's order (delegation). */
+  source?: "own" | "advisor";
+  /** Milliseconds from when ordering opened to submitting. */
+  decisionMs?: number;
+}
+
+const submitPlayerOrderFn = httpsCallable<SubmitOrderInput, { ok: boolean; order: number | null }>(
+  functions,
+  "submitPlayerOrder"
+);
 
 const heartbeatPlayerFn = httpsCallable<
   { gameCode: string; playerId: string; sessionToken: string },
@@ -149,12 +161,7 @@ export async function joinOrResumePlayer(input: {
   return unwrap(await joinOrResumePlayerFn(input));
 }
 
-export async function submitPlayerOrder(input: {
-  gameCode: string;
-  playerId: string;
-  sessionToken: string;
-  order: number;
-}) {
+export async function submitPlayerOrder(input: SubmitOrderInput) {
   await ensurePlayerAuth();
   return unwrap(await submitPlayerOrderFn(input));
 }

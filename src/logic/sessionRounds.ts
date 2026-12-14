@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { createInitialTeamState, GameConfig, resetTeamForNewRound, ROLES, TeamState } from "./gameModel";
+import { armForNewTeam, assignArms, experimentOn } from "./experiment";
 import { planSeating, SeatCandidate } from "./seating";
 import { pickTeamName } from "./teamNames";
 
@@ -34,6 +35,8 @@ export async function seatWaitingPlayers(db: Firestore, gameCode: string): Promi
   if (candidateIds.length === 0) return 0;
 
   return runTransaction(db, async (tx) => {
+    const gameSnap = await tx.get(gameRef);
+    const sessionConfig = (gameSnap.data()?.config ?? null) as GameConfig | null;
     const teamSnaps = await Promise.all(teamsSnap.docs.map((d) => tx.get(d.ref)));
     const playerSnaps = await Promise.all(
       candidateIds.map((id) => tx.get(doc(gameRef, "players", id)))
@@ -73,11 +76,17 @@ export async function seatWaitingPlayers(db: Firestore, gameCode: string): Promi
     }
 
     const usedNames = new Set(liveTeams.map((t) => t.name));
+    // In an experiment, a team formed now joins the condition with the fewest teams.
+    const armed: Pick<TeamState, "armId">[] = [...liveTeams];
     plan.newTeams.forEach((planned, index) => {
       const team = createInitialTeamState(
         planned.teamId,
         pickTeamName(liveTeams.length + index, usedNames)
       );
+      if (sessionConfig && experimentOn(sessionConfig)) {
+        team.armId = armForNewTeam(armed, sessionConfig.experiment!.arms, `${gameCode}|${planned.teamId}`);
+        armed.push(team);
+      }
       for (const role of ROLES) {
         team.stages[role].isRobot = true;
         team.stages[role].playerName = "Beer GPT";
@@ -114,6 +123,20 @@ export async function startNextRound(
   const teamsSnap = await getDocs(collection(gameRef, "teams"));
   const roundRef = doc(gameRef, "rounds", String(params.round));
   const batch = writeBatch(db);
+  // Teams keep their condition; if the experiment is new (or its conditions
+  // changed) and a team has no valid condition, every team is randomised again.
+  const teams = teamsSnap.docs.map((d) => ({ ...(d.data() as TeamState), id: d.id }));
+  let newArms: Record<string, string> | null = null;
+  if (experimentOn(params.nextConfig)) {
+    const armIds = new Set(params.nextConfig.experiment!.arms.map((a) => a.id));
+    if (teams.some((t) => !t.armId || !armIds.has(t.armId))) {
+      newArms = assignArms(
+        teams.map((t) => t.id),
+        params.nextConfig.experiment!.arms,
+        `${gameCode}|round${params.round + 1}`
+      );
+    }
+  }
   batch.set(roundRef, {
     round: params.round,
     config: params.config,
@@ -123,7 +146,10 @@ export async function startNextRound(
   teamsSnap.docs.forEach((teamDoc) => {
     const team = { ...(teamDoc.data() as TeamState), id: teamDoc.id };
     batch.set(doc(roundRef, "teams", teamDoc.id), team);
-    batch.set(teamDoc.ref, resetTeamForNewRound(team));
+    const fresh = resetTeamForNewRound(team);
+    if (newArms) fresh.armId = newArms[team.id];
+    if (!experimentOn(params.nextConfig)) delete fresh.armId;
+    batch.set(teamDoc.ref, fresh);
   });
   batch.update(gameRef, {
     status: "in_progress",

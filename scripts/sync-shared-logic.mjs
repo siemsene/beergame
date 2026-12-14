@@ -14,6 +14,9 @@ const FILES = [
   "robotPersonas.ts",
   "practice.ts",
   "avatar.ts",
+  "inventoryPosition.ts",
+  "advisor.ts",
+  "experiment.ts",
 ];
 
 const srcDir = new URL("../src/logic/", import.meta.url);

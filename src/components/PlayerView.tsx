@@ -3,8 +3,10 @@ import React, { useEffect, useState, useRef } from "react";
 import { db } from "../firebase";
 import { collection, doc, onSnapshot } from "firebase/firestore";
 import {
+  advisorModeOf,
   avatarsEnabledOf,
   GameConfig,
+  syncWeeksOf,
   Role,
   TeamState,
   ROLES,
@@ -16,6 +18,9 @@ import { readLastAvatar, rememberAvatar } from "../utils/avatarStorage";
 import { counterSteps } from "../utils/counterSteps";
 import { inventoryPosition } from "../logic/inventoryPosition";
 import { isUnusuallyLarge, maxOrderOf, OrderContext } from "../logic/orderLimits";
+import { adviseOrder, explainAdvice } from "../logic/advisor";
+import { effectiveConfig } from "../logic/experiment";
+import { teamIsReady } from "../logic/syncWeeks";
 import { heartbeatPlayer, setPlayerAvatar, setTutorialStatus, submitPlayerOrder } from "../api";
 import waitingBg from "../waitingscreen.webp";
 import TeamOrdersLineChart from "./charts/TeamOrdersLineChart";
@@ -224,7 +229,7 @@ const PlayerView: React.FC = () => {
     };
   }, [gameCode, playerId, sessionToken, gameStatus]);
 
-  const handleSubmitOrder = async (order: number) => {
+  const handleSubmitOrder = async (order: number, meta: SubmitMeta = {}) => {
     if (!gameCode || !playerId || !sessionToken || !player?.teamId || !player.role) return;
     if (!team) return;
     if (isDisconnected) return;
@@ -238,6 +243,8 @@ const PlayerView: React.FC = () => {
         playerId,
         sessionToken,
         order,
+        source: meta.source ?? "own",
+        ...(typeof meta.decisionMs === "number" ? { decisionMs: meta.decisionMs } : {}),
       });
       setHeartbeatFailureCount(0);
       setOrderSubmitFailed(false);
@@ -467,7 +474,8 @@ const PlayerView: React.FC = () => {
       team={team}
       role={myRole}
       playerName={player.name}
-      config={config}
+      // The team's own settings: with an experiment, its arm decides what it sees.
+      config={effectiveConfig(config, team)}
       onSubmitOrder={handleSubmitOrder}
       orderAlreadySubmitted={myOrderSubmitted}
       connectionHealthy={!isDisconnected}
@@ -478,12 +486,19 @@ const PlayerView: React.FC = () => {
   );
 };
 
+/** Extra details sent with an order: who decided it and how long it took. */
+export interface SubmitMeta {
+  /** "advisor": the student let the advisor place the order (delegation). */
+  source?: "own" | "advisor";
+  decisionMs?: number;
+}
+
 interface PlayerBoardProps {
   team: TeamState;
   role: Role;
   playerName: string;
   config: GameConfig;
-  onSubmitOrder: (order: number) => void;
+  onSubmitOrder: (order: number, meta?: SubmitMeta) => void;
   orderAlreadySubmitted: boolean;
   connectionHealthy: boolean;
   showDisconnectOverlay: boolean;
@@ -595,6 +610,15 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
     downDelay1: partnerDownstream ? partnerDownstream.delay1 : 0,
     downDelay2: partnerDownstream ? partnerDownstream.delay2 : 0,
   });
+
+  // When ordering opened this week, to report how long the decision took.
+  const orderingOpenedAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    orderingOpenedAtRef.current = canOrder ? performance.now() : null;
+  }, [canOrder, week]);
+  const decisionMs = () =>
+    orderingOpenedAtRef.current === null ? undefined : Math.round(performance.now() - orderingOpenedAtRef.current);
+  const submitOwn = (order: number) => onSubmitOrder(order, { source: "own", decisionMs: decisionMs() });
 
   // Told when this week's animation has finished and ordering opens (tutorial).
   const onReadyToOrderRef = useRef(onReadyToOrder);
@@ -942,7 +966,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
       const clamped = 0;
       setOrderInput(clamped.toString());
       setShowClampedNotice(true);
-      onSubmitOrder(clamped);
+      submitOwn(clamped);
       return;
     }
 
@@ -957,7 +981,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
     }
 
     setOrderInput(normalized.toString());
-    onSubmitOrder(normalized);
+    submitOwn(normalized);
   };
 
   const supplyChainCostSoFar = team.totalCost;
@@ -991,10 +1015,13 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
     backlog: me.backlog ?? 0,
   };
 
+  // Once submitted, show the order as stored (it may have been placed by the advisor).
+  const submittedOrder = team.pendingOrders?.[role];
   const postItOrderValue =
-    orderInput.trim() === "" ? undefined : parseInt(orderInput, 10);
-  const hidePostItOrder =
-    orderInput.trim() === "" || Number.isNaN(postItOrderValue);
+    orderAlreadySubmitted && typeof submittedOrder === "number"
+      ? submittedOrder
+      : orderInput.trim() === "" ? undefined : parseInt(orderInput, 10);
+  const hidePostItOrder = postItOrderValue === undefined || Number.isNaN(postItOrderValue);
 
   const outgoingPartner = getOutgoingPartnerLabel(role);
   const incomingPartner = getIncomingPartnerLabel(role);
@@ -1009,6 +1036,23 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   // Inventory position, if the instructor turned it on. Revealed with the
   // costs once the week's animation is done, so it never runs ahead of the board.
   const position = config.showInventoryPosition ? inventoryPosition(team, role, config) : null;
+
+  // The order advisor (an inventory rule), if this team has one. Shown once the
+  // week's animation is done, like the inventory position.
+  const advisorMode = advisorModeOf(config);
+  const advice = advisorMode !== "off" ? adviseOrder(team, role, config) : null;
+  const adviceLines = advice && advisorMode === "explain" ? explainAdvice(advice, role) : [];
+  const delegateToAdvisor = () => {
+    if (orderAlreadySubmitted || !canOrder || !connectionHealthy || !advice) return;
+    onSubmitOrder(advice.order, { source: "advisor", decisionMs: decisionMs() });
+  };
+  const acceptAdvice = () => {
+    if (orderAlreadySubmitted || !canOrder || !connectionHealthy || !advice) return;
+    setOrderInput(advice.order.toString());
+    submitOwn(advice.order);
+  };
+  // With synchronized weeks, a team that is done waits for the other teams.
+  const waitingForOtherTeams = syncWeeksOf(config) && teamIsReady(team);
 
   const hasBacklog = displayBacklog > 0;
   const isOverstocked = displayInventory > OVERSTOCK_THRESHOLD;
@@ -1059,6 +1103,11 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
           {isLastUndecidedHuman && (
             <div className="pv-meter-warning">
               You are the last undecided teammate.
+            </div>
+          )}
+          {waitingForOtherTeams && (
+            <div className="pv-meter-sync" role="status">
+              Your team is ready. Waiting for the other teams to finish week {week}.
             </div>
           )}
         </section>
@@ -1125,7 +1174,9 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 disabled={submitDisabled}
               >
                 {orderAlreadySubmitted
-                  ? "Order submitted – waiting for team"
+                  ? waitingForOtherTeams
+                    ? "Team ready – waiting for other teams"
+                    : "Order submitted – waiting for team"
                   : !connectionHealthy
                   ? "Reconnect to submit"
                   : canOrder
@@ -1134,6 +1185,18 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
               </button>
             </div>
           </div>
+
+          {advice && canOrder && !orderAlreadySubmitted && (
+            <AdvisorBox
+              mode={advisorMode}
+              order={advice.order}
+              lines={adviceLines}
+              disabled={!connectionHealthy}
+              onDelegate={delegateToAdvisor}
+              onAccept={acceptAdvice}
+              isFactory={isFactory}
+            />
+          )}
 
           {/* Middle: inventory with left & right pipelines */}
           <div className="pv-board-row pv-board-row--middle">
@@ -1287,7 +1350,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
               onClick: () => {
                 if (pendingHighOrder === null) return;
                 setOrderInput(pendingHighOrder.toString());
-                onSubmitOrder(pendingHighOrder);
+                submitOwn(pendingHighOrder);
                 setPendingHighOrder(null);
               },
             },
@@ -1317,7 +1380,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
               variant: "primary",
               onClick: () => {
                 setOrderInput(maxOrder.toString());
-                onSubmitOrder(maxOrder);
+                submitOwn(maxOrder);
                 setOverCapOrder(null);
               },
             },
@@ -1330,6 +1393,58 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
           You entered <strong>{overCapOrder}</strong>, but the most you can order
           in one week is <strong>{maxOrder}</strong>.
         </OverlayCard>
+      )}
+    </div>
+  );
+};
+
+interface AdvisorBoxProps {
+  mode: ReturnType<typeof advisorModeOf>;
+  order: number;
+  lines: string[];
+  disabled: boolean;
+  onDelegate: () => void;
+  onAccept: () => void;
+  isFactory: boolean;
+}
+
+/** The order advisor's strip under the order row. */
+const AdvisorBox: React.FC<AdvisorBoxProps> = ({ mode, order, lines, disabled, onDelegate, onAccept, isFactory }) => {
+  const what = isFactory ? "production request" : "order";
+  if (mode === "delegate") {
+    return (
+      <div className="pv-advisor" aria-live="polite">
+        <div className="pv-advisor-main">
+          <div className="pv-advisor-title">🤖 Order advisor</div>
+          <button className="pv-advisor-btn" onClick={onDelegate} disabled={disabled}>
+            Let the advisor decide this week
+          </button>
+        </div>
+        <p className="pv-advisor-text">
+          Type your own {what} above, or let the advisor decide your {what} for you this week. You will
+          see its number once it is placed.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="pv-advisor" aria-live="polite">
+      <div className="pv-advisor-main">
+        <div className="pv-advisor-title">🤖 Order advisor</div>
+        <div className="pv-advisor-suggestion">
+          Suggested {what}: <strong>{order}</strong>
+        </div>
+        <button className="pv-advisor-btn" onClick={onAccept} disabled={disabled}>
+          Order {order}
+        </button>
+        <p className="pv-advisor-text">Or type a different number above.</p>
+      </div>
+      {lines.length > 0 && (
+        <ul className="pv-advisor-why" aria-label="Why the advisor suggests this">
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       )}
     </div>
   );

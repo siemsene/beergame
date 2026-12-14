@@ -20,6 +20,29 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.0",
+    date: "2026-12-14",
+    summary: "Follow any team live, keep the class on the same week, an optional order advisor, and an experiment mode with a statistical debrief.",
+    changes: [
+      {
+        kind: "new",
+        text: "Follow any team live. While a game runs, click a team or a student's name in the team table to see where each seat stands (stock, backlog, what is on order, this week's order) and every order week by week, with charts of orders and stock. It updates as students play and is also available on the results page for the debrief.",
+      },
+      {
+        kind: "new",
+        text: "A new session setting, \"Keep all teams on the same week\", holds every team until all teams have placed their orders, so the whole class moves through the weeks together. Teams that are done see that they are waiting for the other teams, and the team table shows how many teams are ready. Leave it off for online classes so each team plays at its own pace. You can switch it at any time.",
+      },
+      {
+        kind: "new",
+        text: "An optional order advisor suggests how much to order, using a standard inventory rule on the same numbers the student sees (it is not an AI chatbot and costs nothing to run). Choose how students work with it: Delegation (each week they can let the advisor decide), Recommendation (they see its suggestion and can take it or change it), or Recommendation with explanation (they also see a few sentences on how it got there). The live team view, the downloaded data and the results page show the advice each week and whether students followed it. Off by default.",
+      },
+      {
+        kind: "new",
+        text: "Experiment mode: set up two to four conditions that differ in the order advisor, the inventory position display or the upstream backorders display, and teams are randomly and evenly assigned to them when the game starts. Students do not see which condition they are in, and costs and rules are the same for everyone. The results page compares the conditions with a statistical test (team costs, bullwhip, and how often students followed the advisor), explained in plain words, with a chart and warnings when there are too few teams to tell. Downloaded data includes each team's condition.",
+      },
+    ],
+  },
+  {
     version: "1.5",
     date: "2026-12-13",
     summary: "Robot players that order more like real students, an optional inventory position display, and faster counters.",

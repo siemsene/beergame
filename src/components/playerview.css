@@ -201,6 +201,14 @@
   text-align: center;
 }
 
+.pv-meter-sync {
+  margin-top: 0.35rem;
+  color: var(--pv-brown);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+}
+
 /* --- Cost summary (right header column) --- */
 .pv-costs {
   text-align: right;
@@ -314,6 +322,75 @@
 
 .pv-order-btn:disabled {
   background: #ccc;
+  cursor: default;
+}
+
+/* --- Order advisor (strip under the order row) --- */
+.pv-advisor {
+  margin: 0.6rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--pv-radius);
+  background: #eef6ff;
+  border: 1px solid #a9cbfa;
+  font-size: 0.82rem;
+  color: #1d3557;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  align-items: flex-start;
+}
+
+.pv-advisor-main {
+  flex: 0 0 15rem;
+  max-width: 100%;
+}
+
+.pv-advisor-title {
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.pv-advisor-suggestion {
+  font-size: 0.9rem;
+  margin-bottom: 0.35rem;
+}
+
+.pv-advisor-suggestion strong {
+  font-size: 1.15rem;
+}
+
+.pv-advisor-why {
+  flex: 1 1 22rem;
+  margin: 0;
+  padding-left: 1.1rem;
+  line-height: 1.35;
+}
+
+.pv-advisor-why li + li {
+  margin-top: 0.2rem;
+}
+
+.pv-advisor-text {
+  flex: 1 1 18rem;
+  margin: 0.3rem 0 0;
+  line-height: 1.3;
+}
+
+.pv-advisor-btn {
+  width: 100%;
+  padding: 0.35rem 0.45rem;
+  border-radius: var(--pv-radius);
+  border: 1px solid #2f6fd1;
+  background: #2f6fd1;
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.pv-advisor-btn:disabled {
+  background: #ccc;
+  border-color: #ccc;
   cursor: default;
 }
 

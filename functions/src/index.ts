@@ -8,6 +8,9 @@ import * as logger from "firebase-functions/logger";
 import { CloudBillingClient } from "@google-cloud/billing";
 import { scorePractice, validatePracticeOrders, PRACTICE_WEEKS } from "./shared/practice";
 import { avatarOrDefault, sanitizeAvatar } from "./shared/avatar";
+import { adviceChoiceOf, adviseOrder } from "./shared/advisor";
+import { effectiveConfig, sanitizeExperiment } from "./shared/experiment";
+import { advisorModeOf, AdviceRecord, GameConfig, TeamState } from "./shared/gameModel";
 
 admin.initializeApp();
 
@@ -58,6 +61,9 @@ interface GameConfigInput {
   maxOrder?: number;
   tutorial?: boolean;
   avatars?: boolean;
+  syncWeeks?: boolean;
+  advisor?: string;
+  experiment?: unknown;
 }
 
 function normalizeName(raw: string): string {
@@ -120,6 +126,9 @@ function sanitizeConfig(input?: GameConfigInput) {
     maxOrder: maxOrderOf(input?.maxOrder),
     tutorial: input?.tutorial !== false,
     avatars: input?.avatars !== false,
+    syncWeeks: input?.syncWeeks === true,
+    advisor: advisorModeOf({ advisor: input?.advisor as GameConfig["advisor"] }),
+    experiment: sanitizeExperiment(input?.experiment),
   };
 }
 
@@ -1263,14 +1272,22 @@ export const submitPlayerOrder = onCall({ enforceAppCheck: true, maxInstances: 1
   const sessionToken =
     typeof request.data?.sessionToken === "string" ? request.data.sessionToken.trim() : "";
   const orderRaw = Number(request.data?.order);
+  // "advisor": the student let the advisor place this week's order (delegation mode).
+  const fromAdvisor = request.data?.source === "advisor";
+  const decisionMsRaw = Number(request.data?.decisionMs);
+  const decisionMs = Number.isFinite(decisionMsRaw)
+    ? Math.min(60 * 60 * 1000, Math.max(0, Math.round(decisionMsRaw)))
+    : null;
 
-  if (!playerId || !sessionToken || !Number.isFinite(orderRaw)) {
+  if (!playerId || !sessionToken || (!fromAdvisor && !Number.isFinite(orderRaw))) {
     throw new HttpsError("invalid-argument", "playerId, sessionToken, and order are required.");
   }
 
   const validated = await validatePlayerToken({ gameCode, playerId, sessionToken });
   const gameConfig = isRecord(validated.gameData.config) ? validated.gameData.config : {};
-  const order = Math.min(maxOrderOf(gameConfig.maxOrder), Math.max(0, Math.round(orderRaw)));
+  const ownOrder = Number.isFinite(orderRaw)
+    ? Math.min(maxOrderOf(gameConfig.maxOrder), Math.max(0, Math.round(orderRaw)))
+    : 0;
 
   const status = validated.gameData.status as GameStatus;
   if (status !== "in_progress") {
@@ -1285,7 +1302,9 @@ export const submitPlayerOrder = onCall({ enforceAppCheck: true, maxInstances: 1
   }
 
   const teamRef = validated.gameRef.collection("teams").doc(teamId);
+  let placed: number | null = null;
   await db.runTransaction(async (tx) => {
+    placed = null;
     const teamSnap = await tx.get(teamRef);
     if (!teamSnap.exists) {
       throw new HttpsError("not-found", "Team not found.");
@@ -1298,17 +1317,41 @@ export const submitPlayerOrder = onCall({ enforceAppCheck: true, maxInstances: 1
       return;
     }
 
+    // The order advisor: recomputed here from the team as stored, so what is
+    // recorded never depends on what the browser claims it showed.
+    const team = { ...(teamData as unknown as TeamState), id: teamId };
+    const cfg = effectiveConfig(gameConfig as unknown as GameConfig, team);
+    const mode = advisorModeOf(cfg);
+    const stage = team.stages?.[role as Role];
+    let order = ownOrder;
+    const update: Record<string, unknown> = {};
+    if (mode !== "off" && stage && !stage.isRobot) {
+      const recommended = adviseOrder(team, role as Role, cfg).order;
+      const delegated = mode === "delegate" && fromAdvisor;
+      if (delegated) order = recommended;
+      const advice: AdviceRecord = {
+        recommended,
+        choice: mode === "delegate" && !delegated ? "own" : adviceChoiceOf(order, recommended, delegated),
+      };
+      if (decisionMs !== null) advice.decisionMs = decisionMs;
+      update[`pendingAdvice.${role}`] = advice;
+    } else if (fromAdvisor) {
+      throw new HttpsError("failed-precondition", "The advisor is not available in this game.");
+    }
+
     tx.update(teamRef, {
+      ...update,
       [`pendingOrders.${role}`]: order,
       [`ordersSubmitted.${role}`]: true,
     });
+    placed = order;
 
     tx.update(validated.playerRef, {
       lastHeartbeatAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   });
 
-  return { ok: true };
+  return { ok: true, order: placed };
 });
 
 // ---- practice mode -------------------------------------------------------------

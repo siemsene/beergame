@@ -1194,3 +1194,85 @@
 .host-bar-shelf {
   margin-bottom: var(--dash-space-4);
 }
+
+/* --- Live team detail, experiment settings and results --- */
+.row-selected,
+.row-waiting.row-selected {
+  background: #eaf2ff;
+}
+
+.teams-col-arm {
+  width: 9%;
+}
+
+.team-open-btn {
+  font: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-open-btn:hover {
+  color: var(--dash-primary);
+}
+
+.team-detail {
+  margin-top: var(--dash-space-3);
+  padding: var(--dash-space-3);
+  border: 1px solid #c9d8f2;
+  border-radius: 11px;
+  background: #fbfdff;
+}
+
+.team-detail h4 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.team-detail-arm {
+  font-size: 0.75rem;
+}
+
+.team-detail-table td,
+.team-detail-table th {
+  white-space: nowrap;
+}
+
+.team-detail-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--dash-space-3);
+  margin-top: var(--dash-space-3);
+}
+
+.team-detail-weeks {
+  margin-top: var(--dash-space-3);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.team-detail-weeks h5 {
+  margin: 0 0 var(--dash-space-2);
+}
+
+.experiment-settings .data-table .input,
+.experiment-settings .data-table .select {
+  min-width: 9rem;
+}
+
+.experiment-results h5 {
+  margin: var(--dash-space-3) 0 var(--dash-space-2);
+}
+
+.experiment-summary {
+  margin: var(--dash-space-2) 0 var(--dash-space-3);
+  padding-left: 1.2rem;
+  line-height: 1.45;
+}
+
+.arm-chart {
+  max-width: 560px;
+}

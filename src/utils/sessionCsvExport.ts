@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { EndgameLeaderboardRow, TeamRoleStdDevRow } from "../logic/endgameAnalytics";
-import { ROLES, TeamState } from "../logic/gameModel";
+import { GameConfig, ROLES, TeamState } from "../logic/gameModel";
+import { armOf } from "../logic/experiment";
 import { downloadBlob, toCsv, toIsoString } from "./csv";
 
 export interface RoundExport {
@@ -41,6 +42,10 @@ function buildSessionCsv(input: SessionCsvExportInput): string {
       "config_robot_style",
       "config_max_order",
       "config_customer_demand",
+      "config_show_inventory_position",
+      "config_sync_weeks",
+      "config_advisor",
+      "config_experiment_conditions",
     ],
   ];
   input.rounds.forEach(({ round, config }) => {
@@ -62,21 +67,45 @@ function buildSessionCsv(input: SessionCsvExportInput): string {
       config.robotStyle ?? "",
       config.maxOrder ?? "",
       Array.isArray(config.customerDemand) ? config.customerDemand.join(";") : "",
+      config.showInventoryPosition ?? "",
+      config.syncWeeks ?? "",
+      config.advisor ?? "off",
+      describeConditions(config),
     ]);
   });
   return toCsv(rows);
 }
 
+/** "A=Control[off,pos:false,bo:false];B=..." when the round was an experiment. */
+function describeConditions(config: Record<string, unknown>): string {
+  const exp = config.experiment as GameConfig["experiment"] | undefined;
+  if (!exp?.enabled || !Array.isArray(exp.arms)) return "";
+  return exp.arms
+    .map(
+      (a) =>
+        `${a.id}=${a.name}[advisor:${a.advisor},inventory_position:${a.showInventoryPosition},upstream_backorders:${a.displayUpstreamBackorders}]`
+    )
+    .join(";");
+}
+
+function conditionOf(config: Record<string, unknown>, team: TeamState | undefined): { id: string; name: string } {
+  const arm = armOf(config as unknown as GameConfig, team);
+  return arm ? { id: arm.id, name: arm.name } : { id: "", name: "" };
+}
+
 function buildLeaderboardCsv(rounds: RoundExport[]): string {
   const table: unknown[][] = [
-    ["round", "rank", "team_id", "team_name", "total_cost", "robot_count", "bullwhip"],
+    ["round", "rank", "team_id", "team_name", "condition_id", "condition", "total_cost", "robot_count", "bullwhip"],
   ];
-  rounds.forEach(({ round, leaderboardRows }) => leaderboardRows.forEach((row) => {
+  rounds.forEach(({ round, config, teams, leaderboardRows }) => leaderboardRows.forEach((row) => {
+    const condition = conditionOf(config, teams.find((t) => t.id === row.teamId));
     table.push([
       round,
       row.rank,
       row.teamId,
       row.teamName,
+      condition.id,
+      condition.name,
       row.totalCost.toFixed(2),
       row.robotCount,
       row.bullwhip === null ? "N/A" : row.bullwhip.toFixed(6),
@@ -117,7 +146,10 @@ function buildTeamOrdersCsv(rounds: RoundExport[]): string {
       "round",
       "team_id",
       "team_name",
+      "condition_id",
       "role",
+      "player_name",
+      "is_robot",
       "week",
       "order_placed",
       "demand_this_week",
@@ -125,17 +157,24 @@ function buildTeamOrdersCsv(rounds: RoundExport[]): string {
       "inventory_end",
       "backlog_end",
       "cost",
+      "advisor_recommended",
+      "advisor_choice",
+      "decision_seconds",
     ],
   ];
 
-  rounds.forEach(({ round, teams }) => teams.forEach((team) => {
+  rounds.forEach(({ round, config, teams }) => teams.forEach((team) => {
+    const condition = conditionOf(config, team);
     ROLES.forEach((role) => {
       team.stages[role].history.forEach((record) => {
         table.push([
           round,
           team.id,
           team.name,
+          condition.id,
           role,
+          team.stages[role].playerName ?? "",
+          team.stages[role].isRobot ? "true" : "false",
           record.week,
           record.orderPlaced,
           record.demandThisWeek,
@@ -143,6 +182,9 @@ function buildTeamOrdersCsv(rounds: RoundExport[]): string {
           record.inventoryEnd,
           record.backlogEnd,
           record.cost.toFixed(6),
+          record.advice?.recommended ?? "",
+          record.advice?.choice ?? "",
+          typeof record.advice?.decisionMs === "number" ? (record.advice.decisionMs / 1000).toFixed(1) : "",
         ]);
       });
     });

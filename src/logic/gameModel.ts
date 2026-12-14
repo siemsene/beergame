@@ -27,6 +27,55 @@ export interface GameConfig {
   tutorial?: boolean;
   /** Let students build their own beer avatar (default on; off = random beers). */
   avatars?: boolean;
+  /** Keep every team on the same week: teams on a week move on together (default off). */
+  syncWeeks?: boolean;
+  /** How students work with the order advisor (default off). */
+  advisor?: AdvisorMode;
+  /** Randomised treatment arms; teams are assigned to arms when the game starts. */
+  experiment?: ExperimentConfig;
+}
+
+/**
+ * The order advisor (an inventory rule, not a language model):
+ * - "off":       no advisor
+ * - "delegate":  each week the student can let the advisor place the order
+ * - "recommend": the advisor suggests an order the student can accept or change
+ * - "explain":   as "recommend", plus a short explanation of the suggestion
+ */
+export type AdvisorMode = "off" | "delegate" | "recommend" | "explain";
+export const ADVISOR_MODES: AdvisorMode[] = ["off", "delegate", "recommend", "explain"];
+
+/** One treatment arm: overrides only what students see, never the game rules or costs. */
+export interface ExperimentArm {
+  id: string;
+  name: string;
+  advisor: AdvisorMode;
+  showInventoryPosition: boolean;
+  displayUpstreamBackorders: boolean;
+}
+
+export interface ExperimentConfig {
+  enabled: boolean;
+  arms: ExperimentArm[];
+}
+
+/** How a student's order related to the advisor's suggestion. */
+export type AdviceChoice = "delegated" | "accepted" | "adjusted" | "own";
+
+export interface AdviceRecord {
+  recommended: number;
+  choice: AdviceChoice;
+  /** Milliseconds from when ordering opened to submitting (reported by the browser). */
+  decisionMs?: number;
+}
+
+export function advisorModeOf(config: Pick<GameConfig, "advisor"> | null | undefined): AdvisorMode {
+  const mode = config?.advisor;
+  return mode && ADVISOR_MODES.includes(mode) ? mode : "off";
+}
+
+export function syncWeeksOf(config: Pick<GameConfig, "syncWeeks"> | null | undefined): boolean {
+  return config?.syncWeeks === true;
 }
 
 /** Whether students build their own beer; sessions saved before the setting existed allow it. */
@@ -50,6 +99,8 @@ export interface WeekRecord {
   inventoryEnd: number;
   backlogEnd: number;
   cost: number;
+  /** The advisor's suggestion and what the student did with it (advisor sessions only). */
+  advice?: AdviceRecord;
 }
 
 export interface StageState {
@@ -84,6 +135,10 @@ export interface TeamState {
   supplyChainCostHistory: number[];
   // number of human players on the team
   humanCount: number;
+  /** Advice for this week's submitted orders, moved into history when the week is played. */
+  pendingAdvice?: Partial<Record<Role, AdviceRecord>>;
+  /** Experiment arm the team was randomised to (experiment sessions only). */
+  armId?: string;
 }
 
 export function defaultConfig(): GameConfig {
@@ -103,6 +158,8 @@ export function defaultConfig(): GameConfig {
     maxOrder: 200,
     tutorial: true,
     avatars: true,
+    syncWeeks: false,
+    advisor: "off",
   };
 }
 
@@ -160,5 +217,6 @@ export function resetTeamForNewRound(team: TeamState): TeamState {
     fresh.stages[role].isRobot = prev?.isRobot ?? true;
   }
   fresh.humanCount = ROLES.filter((role) => !fresh.stages[role].isRobot).length;
+  if (team.armId) fresh.armId = team.armId;
   return fresh;
 }

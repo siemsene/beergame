@@ -27,11 +27,25 @@ import {
   createInitialTeamState,
   tutorialEnabledOf,
   avatarsEnabledOf,
+  advisorModeOf,
+  syncWeeksOf,
+  ADVISOR_MODES,
+  AdvisorMode,
 } from "../logic/gameModel";
 import BarShelf from "./avatar/BarShelf";
-import { computeOrdersForWeek, robotStyleOf } from "../logic/robotOrders";
+import { robotStyleOf } from "../logic/robotOrders";
 import { DEFAULT_MAX_ORDER, maxOrderOf } from "../logic/orderLimits";
-import { simulateWeek } from "../logic/gameEngine";
+import { classWeek, playTeamWeek, teamsToAdvance, weekProgress } from "../logic/syncWeeks";
+import {
+  ADVISOR_LABELS,
+  armOf,
+  assignArms,
+  experimentOn,
+  sanitizeExperiment,
+} from "../logic/experiment";
+import TeamDetailPanel from "./TeamDetailPanel";
+import ExperimentSettings from "./ExperimentSettings";
+import ExperimentResults from "./ExperimentResults";
 import { pickTeamName } from "../logic/teamNames";
 import {
   seatWaitingPlayers,
@@ -104,6 +118,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   const [seatingBusy, setSeatingBusy] = useState(false);
   const [roundBusy, setRoundBusy] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
+  /** Team (and role) open in the live detail panel. */
+  const [detail, setDetail] = useState<{ teamId: string; role: Role | null } | null>(null);
   const advancingTeamsRef = useRef<Set<string>>(new Set());
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const reportRef = useRef<HTMLDivElement | null>(null);
@@ -250,18 +266,13 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   useEffect(() => {
     if (!gameCode || !config || gameStatus !== "in_progress") return;
     const run = async () => {
+      // With synchronized weeks, teams on the same week only move on together.
+      const ready = new Set(teamsToAdvance(teams, config));
       for (const team of teams) {
-        if (team.currentWeek > config.nWeeks) continue;
-        const waitFor = ROLES.filter((r) => !team.stages[r].isRobot);
-        const allSubmitted = waitFor.length === 0 || waitFor.every((r) => team.ordersSubmitted?.[r]);
-        if (!allSubmitted || advancingTeamsRef.current.has(team.id)) continue;
+        if (!ready.has(team.id) || advancingTeamsRef.current.has(team.id)) continue;
         try {
           advancingTeamsRef.current.add(team.id);
-          const liveCfg = config;
-          const orders = computeOrdersForWeek(team, liveCfg, team.pendingOrders || {}, round);
-          const { nextTeam } = simulateWeek(team, liveCfg, orders);
-          nextTeam.pendingOrders = {};
-          nextTeam.ordersSubmitted = {};
+          const nextTeam = playTeamWeek(team, config, round);
           await updateDoc(
             doc(db, "games", gameCode, "teams", team.id),
             nextTeam as unknown as Record<string, unknown>
@@ -303,6 +314,9 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       maxOrder: maxOrderOf(cfg),
       tutorial: tutorialEnabledOf(cfg),
       avatars: avatarsEnabledOf(cfg),
+      syncWeeks: syncWeeksOf(cfg),
+      advisor: advisorModeOf(cfg),
+      experiment: sanitizeExperiment(cfg.experiment),
     };
   };
 
@@ -393,11 +407,20 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       const batch = writeBatch(db);
       const used = new Set<string>();
       let playerIdx = 0;
+      const startCfg = sanitizeConfig(configDraft);
+      const armByTeam = experimentOn(startCfg)
+        ? assignArms(
+            Array.from({ length: numTeams }, (_, i) => `team${i + 1}`),
+            startCfg.experiment!.arms,
+            `${gameCode}|${Date.now()}`
+          )
+        : {};
 
       for (let i = 0; i < numTeams; i += 1) {
         const teamId = `team${i + 1}`;
         const teamName = pickTeamName(i, used);
         const team = createInitialTeamState(teamId, teamName);
+        if (armByTeam[teamId]) team.armId = armByTeam[teamId];
         const humans = baseHumans + (i < rem ? 1 : 0);
         const robots = Math.max(0, ROLES.length - humans);
         const teamPlayers = shuffled.slice(playerIdx, playerIdx + humans);
@@ -693,6 +716,18 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       .map((row) => byId.get(row.teamId))
       .filter((team): team is TeamState => Boolean(team));
   }, [reportTeams, leaderboardRows]);
+
+  const toggleDetail = (teamId: string, role: Role | null) =>
+    setDetail((d) => (d?.teamId === teamId && d.role === role ? null : { teamId, role }));
+  const detailTeam = detail ? teams.find((t) => t.id === detail.teamId) ?? null : null;
+  const reportDetailTeam = detail ? reportTeams.find((t) => t.id === detail.teamId) ?? null : null;
+  const experimentActive = experimentOn(config);
+  const reportExperiment = experimentOn(shownRoundConfig);
+  const syncInfo = useMemo(() => {
+    if (!config || !syncWeeksOf(config) || gameStatus !== "in_progress") return null;
+    const week = classWeek(teams, config);
+    return week === null ? null : { week, ...weekProgress(teams, config, week) };
+  }, [config, gameStatus, teams]);
 
   const downloadCompleteData = async () => {
     if (!gameCode) return;
@@ -1031,6 +1066,59 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             </p>
           </div>
 
+          <div className="checkbox-row" style={{ marginTop: "0.9rem" }}>
+            <label className="checkbox-control" htmlFor="cfg-sync-weeks">
+              <input
+                id="cfg-sync-weeks"
+                type="checkbox"
+                checked={syncWeeksOf(configDraft)}
+                onChange={(e) => setConfigDraft((p) => ({ ...p, syncWeeks: e.target.checked }))}
+              />
+              Keep all teams on the same week
+            </label>
+          </div>
+          <p className="field-help">
+            On: no team starts the next week until every team has placed its orders, so the whole class
+            moves together. Good in a classroom; a team that is done sees &quot;waiting for the other
+            teams&quot;. Off: every team plays at its own pace, which suits online and asynchronous classes.
+            Teams formed after the start play at their own pace until they catch up with the class. You can
+            switch this at any time.
+          </p>
+
+          <div className="field" style={{ marginTop: "0.9rem" }}>
+            <label htmlFor="cfg-advisor">Order advisor</label>
+            <select
+              id="cfg-advisor"
+              className="select"
+              value={advisorModeOf(configDraft)}
+              disabled={experimentOn(configDraft)}
+              onChange={(e) => setConfigDraft((p) => ({ ...p, advisor: e.target.value as AdvisorMode }))}
+            >
+              {ADVISOR_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {ADVISOR_LABELS[mode]}
+                </option>
+              ))}
+            </select>
+            <p className="field-help">
+              An automated advisor that suggests how much to order, worked out from the same numbers the
+              student sees with a standard inventory rule (no AI chatbot, no extra cost). Delegation: each week
+              students can type their own order or let the advisor decide without seeing its number first.
+              Recommendation: students see the suggested order and can take it or type a different one. With
+              explanation: they also see a few sentences on how the advisor got there. Good for discussing
+              trust in algorithms: you can see each week who followed the advice. Robots never use it.
+              {experimentOn(configDraft) ? " In an experiment, each condition below sets its own advisor." : ""}
+            </p>
+          </div>
+
+          <div className="field" style={{ marginTop: "0.9rem" }}>
+            <ExperimentSettings
+              draft={configDraft}
+              setDraft={setConfigDraft}
+              locked={gameStatus === "in_progress"}
+            />
+          </div>
+
           <div className="field" style={{ marginTop: "0.9rem" }}>
             <label htmlFor="cfg-notes">Session notes</label>
             <textarea
@@ -1162,12 +1250,20 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
           <div className="section-header">
             <div>
               <h3>In-Progress Teams</h3>
-              <p>Track role-level progress and unblock stuck decisions in real time.</p>
+              <p>
+                Track role-level progress and unblock stuck decisions in real time. Click a team or a student
+                to follow their decisions week by week.
+              </p>
             </div>
             <div className="tab-row">
               <span className="chip chip-success">{inProgressSummary.submittedRoles} submitted</span>
               <span className="chip chip-pending">{inProgressSummary.waitingRoles} waiting</span>
               <span className="chip chip-neutral">{inProgressSummary.waitingTeams} teams waiting</span>
+              {syncInfo && (
+                <span className="chip chip-pending" title="All teams are kept on the same week">
+                  Week {syncInfo.week}: {syncInfo.ready}/{syncInfo.total} teams ready
+                </span>
+              )}
             </div>
           </div>
 
@@ -1210,6 +1306,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               <table className="data-table teams-compact-table">
                 <colgroup>
                   <col className="teams-col-team" />
+                  {experimentActive && <col className="teams-col-arm" />}
                   <col className="teams-col-week" />
                   <col className="teams-col-cost" />
                   <col className="teams-col-role" />
@@ -1221,6 +1318,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                 <thead>
                   <tr>
                     <th>Team</th>
+                    {experimentActive && <th>Condition</th>}
                     <th className="num teams-col-center">Week</th>
                     <th className="num teams-col-center">Cost</th>
                     <th>Retailer</th>
@@ -1236,10 +1334,20 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                       (role) => !team.stages[role].isRobot && !team.ordersSubmitted?.[role]
                     ).length;
                     return (
-                      <tr key={team.id} className={waitingCount > 0 ? "row-waiting" : ""}>
+                      <tr
+                        key={team.id}
+                        className={`${waitingCount > 0 ? "row-waiting" : ""}${detail?.teamId === team.id ? " row-selected" : ""}`}
+                      >
                         <td>
-                          <strong>{team.name}</strong>
+                          <button
+                            className="btn-link team-open-btn"
+                            aria-expanded={detail?.teamId === team.id}
+                            onClick={() => toggleDetail(team.id, null)}
+                          >
+                            <strong>{team.name}</strong>
+                          </button>
                         </td>
+                        {experimentActive && <td>{armOf(config, team)?.name ?? "–"}</td>}
                         <td className="num teams-col-center">
                           {team.currentWeek}
                           {config ? `/${config.nWeeks}` : ""}
@@ -1253,7 +1361,14 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                           return (
                             <td key={role}>
                                 <div className="team-role-cell">
-                                  <div className="team-role-main">{stage.playerName ?? "Beer GPT"}</div>
+                                  <div className="team-role-main">
+                                    <button
+                                      className="btn-link team-open-btn"
+                                      onClick={() => toggleDetail(team.id, role)}
+                                    >
+                                      {stage.playerName ?? "Beer GPT"}
+                                    </button>
+                                  </div>
                                   <div className="team-role-sub">
                                     <RoleTypeIcon isHuman={isHuman} />
                                     {isHuman ? (
@@ -1288,6 +1403,16 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                 </tbody>
               </table>
             </div>
+          )}
+          {detailTeam && config && (
+            <TeamDetailPanel
+              team={detailTeam}
+              config={config}
+              selectedRole={detail?.role ?? null}
+              onSelectRole={(role) => setDetail((d) => (d ? { ...d, role } : d))}
+              onClose={() => setDetail(null)}
+              live
+            />
           )}
         </section>
       )}
@@ -1359,6 +1484,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                     <tr>
                       <th className="num">Rank</th>
                       <th>Team</th>
+                      {reportExperiment && <th>Condition</th>}
                       <th className="num">Total cost</th>
                       <th className="num"># Robo players</th>
                       <th className="num">Bullwhip</th>
@@ -1368,7 +1494,18 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                     {leaderboardRows.map((row) => (
                       <tr key={row.teamId}>
                         <td className="num">{row.rank}</td>
-                        <td>{row.teamName}</td>
+                        <td>
+                          <button
+                            className="btn-link team-open-btn"
+                            aria-expanded={detail?.teamId === row.teamId}
+                            onClick={() => toggleDetail(row.teamId, null)}
+                          >
+                            {row.teamName}
+                          </button>
+                        </td>
+                        {reportExperiment && shownRoundConfig && (
+                          <td>{armOf(shownRoundConfig, reportTeams.find((t) => t.id === row.teamId))?.name ?? "–"}</td>
+                        )}
                         <td className="num">${row.totalCost.toFixed(2)}</td>
                         <td className="num">{row.robotCount}</td>
                         <td className="num">{formatBullwhip(row.bullwhip)}</td>
@@ -1377,7 +1514,26 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                   </tbody>
                 </table>
               </div>
+              <p className="field-help">Click a team to see its decisions week by week.</p>
+              {reportDetailTeam && shownRoundConfig && (
+                <TeamDetailPanel
+                  team={reportDetailTeam}
+                  config={shownRoundConfig}
+                  selectedRole={detail?.role ?? null}
+                  onSelectRole={(role) => setDetail((d) => (d ? { ...d, role } : d))}
+                  onClose={() => setDetail(null)}
+                  live={false}
+                />
+              )}
             </section>
+
+            {reportExperiment && shownRoundConfig && (
+              <ExperimentResults
+                teams={reportTeams}
+                config={shownRoundConfig}
+                seed={`${gameCode}|${shownRound}`}
+              />
+            )}
 
             <section className="endgame-block">
               <div className="section-header">
@@ -1458,6 +1614,12 @@ function describeRoundSettings(cfg: GameConfig): string {
     cfg.showInventoryPosition ? "inventory position shown" : "inventory position hidden",
     robotStyleOf(cfg) === "steady" ? "steady robots" : "student-like robots",
     `orders up to ${maxOrderOf(cfg)} per week`,
+    syncWeeksOf(cfg) ? "teams kept on the same week" : "teams at their own pace",
+    experimentOn(cfg)
+      ? `experiment: ${cfg.experiment!.arms.map((a) => a.name).join(" vs ")}`
+      : advisorModeOf(cfg) !== "off"
+        ? `advisor: ${ADVISOR_LABELS[advisorModeOf(cfg)].toLowerCase()}`
+        : "no advisor",
   ].join(" · ");
 }
 
