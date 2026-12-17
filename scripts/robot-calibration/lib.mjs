@@ -30,6 +30,7 @@ export async function loadGameLogic(personasSource) {
         export * from "./src/logic/gameEngine";
         export * from "./src/logic/robotOrders";
         export * from "./src/logic/robotPersonas";
+        export * from "./src/logic/orderLimits";
       `,
       resolveDir: ROOT,
       loader: "ts",

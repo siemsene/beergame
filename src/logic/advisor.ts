@@ -10,9 +10,12 @@ import { clampOrder } from "./orderLimits";
 import { inventoryPosition } from "./inventoryPosition";
 import { orderFeatures, smoothedDemand } from "./robotOrders";
 
-// Tuned by simulation (standard setup, 400 teams): teams where every seat follows
-// the advisor cost about 1,500 against about 7,300 for student-like robots, and
-// one seat following it cuts that seat's own cost by 40-60% whatever its role.
+// Tuned by simulation (standard setup): teams where every seat follows the
+// advisor cost about 1,500 against about 6,100 for student-like robots. One seat
+// following it has a lower own cost in about four teams out of five, whatever
+// its role, and typically saves a quarter (factory, distributor) to a half
+// (retailer). Measured on 3 x 1,000 teams with the robots as recalibrated on
+// 2026-12-17.
 // Faster forecasts or closing the whole gap at once made orders swing more
 // without lowering costs.
 /** Weight of the newest demand in the forecast (exponential smoothing). */

@@ -29,6 +29,8 @@ import { ROLE_LABELS } from "./charts/chartConstants";
 const STORAGE_KEY = "beerGame_practice_run";
 const NAME_KEY = "beerGame_practice_name";
 const TUTORIAL_KEY = "beerGame_practice_tutorial";
+/** Set (per browser tab) while the results of a finished game are on screen. */
+const RESULTS_OPEN_KEY = "beerGame_practice_results_open";
 /** Short pause after an order so the board shows "submitted" before the week advances. */
 const ADVANCE_DELAY_MS = 500;
 
@@ -89,14 +91,44 @@ function writeStoredRun(run: StoredRun | null) {
   }
 }
 
+function readResultsOpen(): string | null {
+  try {
+    return sessionStorage.getItem(RESULTS_OPEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeResultsOpen(runId: string | null) {
+  try {
+    if (runId) sessionStorage.setItem(RESULTS_OPEN_KEY, runId);
+    else sessionStorage.removeItem(RESULTS_OPEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * A game in progress always resumes. A finished game only comes back if its
+ * results were on screen when the page reloaded and the score has not been
+ * added to the leaderboard yet (so a reload cannot cost someone their score).
+ * Anyone else returning to practice mode starts fresh instead of finding their
+ * old results.
+ */
 function restoreRun(): ActiveRun | null {
   const stored = readStoredRun();
   if (!stored) return null;
+  const config = practiceConfig(stored.seed);
+  const finished = stored.orders.length >= config.nWeeks;
+  if (finished && (stored.submitted || readResultsOpen() !== stored.runId)) {
+    writeStoredRun(null);
+    return null;
+  }
   return {
     runId: stored.runId,
     seed: stored.seed,
     role: stored.role,
-    config: practiceConfig(stored.seed),
+    config,
     team: replayPractice(stored.runId, stored.seed, stored.role, stored.orders),
     submitted: stored.submitted,
   };
@@ -137,6 +169,15 @@ const PracticeMode: React.FC<PracticeModeProps> = ({ isAdmin = false }) => {
       if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
     };
   }, []);
+
+  // Remember that the results are on screen, so a reload keeps them; leaving
+  // practice mode forgets it, so the next visit starts with a new game.
+  const finishedRunId = run && run.team.currentWeek > run.config.nWeeks ? run.runId : null;
+  useEffect(() => {
+    if (!finishedRunId) return;
+    writeResultsOpen(finishedRunId);
+    return () => writeResultsOpen(null);
+  }, [finishedRunId]);
 
   const onStart = async (role: Role) => {
     setStarting(role);

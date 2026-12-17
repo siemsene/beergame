@@ -79,4 +79,18 @@ test.describe("robot orders", () => {
       median(humanTeams.map((t) => stdDev(t.stages[role].history.map((h) => h.orderPlaced))));
     expect(orderSd("factory")).toBeGreaterThan(orderSd("retailer"));
   });
+
+  test("student-like robots stay calm until the change in demand reaches them", () => {
+    // Customer demand is 4 in weeks 1-4. Students upstream of the retailer
+    // almost never order 20 or more that early (0-2% in past sessions).
+    const config = { ...defaultConfig(), robotStyle: "human" as const, nWeeks: 4 };
+    const teams = Array.from({ length: 400 }, (_, i) => playRound(`calm${i}`, config));
+    for (const role of ["wholesaler", "distributor", "factory"] as const) {
+      const early = teams.filter((t) => t.stages[role].history.some((h) => h.orderPlaced >= 20)).length;
+      expect(early / teams.length).toBeLessThan(0.06);
+      expect(median(teams.map((t) => t.stages[role].history[3].orderPlaced))).toBe(4);
+    }
+    // A robot that has seen nothing happen yet never jumps to a huge order.
+    expect(Math.max(...teams.map((t) => t.stages.wholesaler.history[0].orderPlaced))).toBeLessThan(40);
+  });
 });

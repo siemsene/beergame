@@ -20,6 +20,29 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.2",
+    date: "2026-12-17",
+    summary: "Robot players now behave much more like students: calm until the change in demand actually reaches them, and without the oversized peak orders.",
+    changes: [
+      {
+        kind: "improved",
+        text: "Robot players that order like a typical student no longer place large orders out of the blue in the first weeks. As in real games, a robot keeps ordering steadily until the change in customer demand has travelled along the chain to it and its own stock starts to run down; only then does it start to over-order. Checked against past sessions: in the first four weeks, students upstream of the retailer almost never ordered 20 or more, while the old robots did so in about one game in ten.",
+      },
+      {
+        kind: "improved",
+        text: "Robot players no longer place peak orders far larger than students do. Their largest orders used to be about one and a half to two times those of real students; a typical robot wholesaler now peaks at 40 a week, the same as students (it was 60), and a typical robot factory at 90 against 74 for students (it was 140). The bullwhip effect is still there, at the size seen in real classes.",
+      },
+      {
+        kind: "improved",
+        text: "Teams made up only of robots now cost about a fifth less than a typical student team, where before they cost about the same. Because practice games are scored against these robots, a given score is now somewhat harder to reach. Scores already on the leaderboard stay as they are.",
+      },
+      {
+        kind: "fixed",
+        text: "Practice mode no longer shows the results of an old game when someone comes back to it later. Leaving practice mode and returning now starts with a new game. Two things are still kept: a game that is in progress, and, after an accidental page reload, results that have not been added to the leaderboard yet.",
+      },
+    ],
+  },
+  {
     version: "2.1",
     date: "2026-12-17",
     summary: "A new start page, an easier way for students to join, and a round of fixes: students get back into their game after a reload, unsaved settings are no longer lost, and the PDF report is cleaner.",

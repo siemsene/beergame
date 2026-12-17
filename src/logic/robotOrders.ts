@@ -26,6 +26,46 @@ export interface OrderFeatures {
   supplyLine: number;
   /** The player's own order last week (4 before the first week). */
   lastOrder: number;
+  /** The lowest net stock the player has had so far, this week included. */
+  lowestNetStock: number;
+  /**
+   * True while nothing has happened to the player yet: every demand signal has
+   * been the same and their stock has never dropped below its starting level.
+   */
+  undisturbed: boolean;
+}
+
+/** Every stage starts the game with 12 units in stock and 8 on the way, in balance with a demand of 4. */
+export const STARTING_NET_STOCK = 12;
+export const STARTING_SUPPLY_LINE = 8;
+
+/**
+ * How far below zero a player's stock must have fallen before they order with
+ * their full "under pressure" stock target. Chosen by fit.mjs (best fit to
+ * past sessions).
+ */
+export const PRESSURE_DEPTH = 40;
+
+/**
+ * How much pressure a player has been under, from 0 (stock has never dropped
+ * below its starting level) to 1 (they have been at least `depth` units short).
+ * Students only start stockpiling once they have seen their own stock run down
+ * (Sterman & Dogan 2015, "I'm not hoarding, I'm just stocking up before the
+ * hoarders get here"), and they do not go back to their early-game calm.
+ */
+export function stockPressure(lowestNetStock: number, depth = PRESSURE_DEPTH): number {
+  const fallen = STARTING_NET_STOCK - lowestNetStock;
+  return Math.min(1, Math.max(0, fallen / (STARTING_NET_STOCK + depth)));
+}
+
+/**
+ * The stock level a player steers toward this week. A player who has not been
+ * under pressure just keeps the starting position going; the persona's own
+ * (often much larger) target takes over as their stock runs down.
+ */
+export function effectiveStockTarget(p: Pick<RobotPersona, "beta" | "stockTarget">, pressure: number): number {
+  const calmTarget = STARTING_NET_STOCK + p.beta * STARTING_SUPPLY_LINE;
+  return calmTarget + (p.stockTarget - calmTarget) * pressure;
 }
 
 /**
@@ -50,10 +90,16 @@ export function orderFeatures(team: TeamState, role: Role, config: GameConfig): 
     if (config.extraOrderDelay) supplyLine += team.previousWeekOrders?.[role] ?? 0;
   }
 
+  const netStock = (stage.inventory ?? 0) - (stage.backlog ?? 0);
+  let lowestNetStock = Math.min(STARTING_NET_STOCK, netStock);
+  for (const h of stage.history) lowestNetStock = Math.min(lowestNetStock, h.inventoryEnd - h.backlogEnd);
+
   return {
     observedDemand,
-    netStock: (stage.inventory ?? 0) - (stage.backlog ?? 0),
+    netStock,
     supplyLine,
+    lowestNetStock,
+    undisturbed: lowestNetStock >= STARTING_NET_STOCK && observedDemand.every((d) => d === observedDemand[0]),
     lastOrder: stage.history.length ? stage.history[stage.history.length - 1].orderPlaced : 4,
   };
 }
@@ -72,15 +118,21 @@ export function smoothedDemand(observed: number[], theta: number): number {
 
 /**
  * Sterman's (1989) anchoring-and-adjustment ordering rule, before noise:
- *   rule  = forecast + alpha * (stockTarget - netStock - beta * supplyLine)
+ *   rule  = forecast + alpha * (target - netStock - beta * supplyLine)
  *   order = smoothing * lastOrder + (1 - smoothing) * rule
  * Humans under-weight the supply line (beta well below 1), which is what
  * creates the bullwhip effect. Students also stick to their previous order
  * (smoothing), so once they panic they keep over-ordering for weeks.
+ *
+ * The target is not fixed: it starts at the position the game begins in and
+ * moves to the persona's own stockTarget as the player's stock runs down (see
+ * stockPressure). So a robot orders calmly until the demand change has
+ * actually reached it, as students do.
  */
 export function anchorAndAdjust(f: OrderFeatures, p: RobotPersona): number {
   const forecast = smoothedDemand(f.observedDemand, p.theta);
-  const rule = forecast + p.alpha * (p.stockTarget - f.netStock - p.beta * f.supplyLine);
+  const target = effectiveStockTarget(p, stockPressure(f.lowestNetStock));
+  const rule = forecast + p.alpha * (target - f.netStock - p.beta * f.supplyLine);
   return p.smoothing * f.lastOrder + (1 - p.smoothing) * rule;
 }
 
@@ -121,6 +173,11 @@ export function latestDemand(f: OrderFeatures): number {
  * weeks they repeat last week's order, or simply pass on what they were asked
  * for. Only in the other weeks do they work out an order (Sterman's rule plus
  * randomness), which is where the panic orders come from.
+ *
+ * Until something happens to a player (see OrderFeatures.undisturbed) students
+ * are far steadier than later in the game, so those weeks use habit shares and
+ * randomness measured on such weeks alone. This is what keeps a robot from
+ * reacting before the change in demand has travelled up the chain to it.
  */
 export function humanLikeOrder(
   team: TeamState,
@@ -131,12 +188,16 @@ export function humanLikeOrder(
 ): number {
   const f = orderFeatures(team, role, config);
   const rand = mulberry32(hashString(`order|${team.id}|${role}|${round}|${team.currentWeek}`));
+  const calm = f.undisturbed;
+  const repeat = calm ? ROBOT_CALIBRATION.calmRepeat : persona.repeat;
+  const passThrough = calm ? ROBOT_CALIBRATION.calmPassThrough : persona.passThrough;
   const habit = rand();
-  if (habit < persona.repeat) return f.lastOrder;
-  if (habit < persona.repeat + persona.passThrough) return latestDemand(f);
+  if (habit < repeat) return f.lastOrder;
+  if (habit < repeat + passThrough) return latestDemand(f);
   const base = Math.max(0, anchorAndAdjust(f, persona));
   // Randomness grows with the size of the order, as it does for students.
-  const scale = persona.noise * ROBOT_CALIBRATION.noiseScale * (base + NOISE_FLOOR);
+  const noise = calm ? ROBOT_CALIBRATION.calmNoise : persona.noise * ROBOT_CALIBRATION.noiseScale;
+  const scale = noise * (base + NOISE_FLOOR);
   return Math.max(0, roundLikeAStudent(base + laplace(rand) * scale));
 }
 
