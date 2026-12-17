@@ -120,13 +120,21 @@ const AuthPortal: React.FC<AuthPortalProps> = ({
         <aside className="auth-intro">
           <h2>Instructor / Admin Access</h2>
           <p>
-            Use this portal to sign in, submit a new instructor application, or recover access.
+            Instructors create sessions and follow their teams here. Students do not need an
+            account: they join with a session code from the start page.
           </p>
-          <ul className="auth-list">
-            <li>Admin accounts are granted through approved instructor profiles.</li>
-            <li>New instructors can register and immediately submit an application.</li>
-            <li>Password reset sends a recovery email to your registered address.</li>
-          </ul>
+          <ol className="auth-list">
+            <li>
+              <strong>Register</strong> with your name, institution and email.
+            </li>
+            <li>
+              <strong>Confirm your email</strong> with the link we send you.
+            </li>
+            <li>
+              <strong>Wait for approval.</strong> The site admin reviews each request. Sign in again
+              later to see whether yours went through.
+            </li>
+          </ol>
         </aside>
 
         <div className="auth-form-panel">

@@ -20,6 +20,93 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.1",
+    date: "2026-12-17",
+    summary: "A new start page, an easier way for students to join, and a round of fixes: students get back into their game after a reload, unsaved settings are no longer lost, and the PDF report is cleaner.",
+    changes: [
+      {
+        kind: "new",
+        text: "The session code now appears in large letters at the top of your session, ready for the projector, together with a join link you can copy. A student who opens the link only has to type a name.",
+      },
+      {
+        kind: "improved",
+        text: "Fewer mistyped codes: students can type the code right on the start page, and if they type a letter O or I or a digit 0 or 1, the join screen tells them that codes never contain those and to look for a similar-looking character. Error messages when joining now say what to do next.",
+      },
+      {
+        kind: "new",
+        text: "The start page has a new, cleaner look, with a new illustration of the four roles and a short explanation of how a game runs. The box for joining a game is at the top, on phones too. The lobby where students wait has a matching new picture.",
+      },
+      {
+        kind: "improved",
+        text: "Looking at \"What's New\" or the admin tab no longer pauses a running game. The game keeps moving while you are on another tab of the dashboard, and the browser now asks before you close or leave the dashboard while teams are playing.",
+      },
+      {
+        kind: "improved",
+        text: "Confirmations such as \"Session settings saved\" now pop up at the bottom of the screen wherever you are on the page. Before, they appeared at the very bottom of the page, where they were easy to miss.",
+      },
+      {
+        kind: "improved",
+        text: "Session settings are easier to scan: each option has its own short explanation, \"Start game\" is the highlighted button and shows how many students have joined, and you see a note when you have unsaved changes.",
+      },
+      {
+        kind: "improved",
+        text: "Placing an order is quicker and easier to read: on a laptop the cursor jumps to the order box when a new week opens and Enter submits the order, the order box and buttons are larger with clearer text, and small labels on the game screen are bigger.",
+      },
+      {
+        kind: "fixed",
+        text: "On phones, the \"Team decisions this week\" box no longer sticks out past the edge of the game screen, and tapping a text field no longer zooms the page in.",
+      },
+      {
+        kind: "improved",
+        text: "The lobby tells students plainly that they are in and that the page switches to their team by itself. Loading and error screens are clearer, and the instructor sign-in page explains the three steps to get access.",
+      },
+      {
+        kind: "fixed",
+        text: "A student who reloads the page, or whose phone reopens the browser tab, now returns straight to their game. Before, they landed on the start page, and in the lobby they could only come back under a different name, which left a ghost player behind.",
+      },
+      {
+        kind: "fixed",
+        text: "Settings and notes you were editing are no longer reset when a student joins before you press Save. Before, a change such as the number of weeks could silently be undone while the lobby filled up.",
+      },
+      {
+        kind: "fixed",
+        text: "A student whose order failed to send once, or whose connection dropped for a while in the lobby, is no longer stuck behind a \"Connection lost\" message for the rest of the game. They now get a \"Try again\" button, and the message says what went wrong.",
+      },
+      {
+        kind: "fixed",
+        text: "If you change the inventory or backlog cost, the weekly costs on the student's screen and in the tutorial now use your costs. Before, they always showed the standard $0.50 and $1.00, although the totals were right.",
+      },
+      {
+        kind: "fixed",
+        text: "Moving a team to its next week is now safe when a student takes over a robot seat at that very moment, and when the dashboard is open in two places (for example on two computers). Before, the student could lose the seat again, or an order placed in between could be lost.",
+      },
+      {
+        kind: "improved",
+        text: "\"End round\" now asks for confirmation while teams are playing, since an ended round cannot be continued. \"Start game\" can no longer be pressed twice by accident.",
+      },
+      {
+        kind: "improved",
+        text: "The team table now reminds you to keep the dashboard open while teams play: your browser is what moves each team on to its next week.",
+      },
+      {
+        kind: "fixed",
+        text: "A student who tries to join too many times in a minute is now told to wait and check the session code, instead of being told that all seats are taken.",
+      },
+      {
+        kind: "fixed",
+        text: "For those hosting their own copy: the owner's account now becomes the admin as soon as its email is verified. Before, on a new installation it could stay \"pending\" with nobody to approve it.",
+      },
+      {
+        kind: "fixed",
+        text: "The last page of the PDF report no longer comes out squashed.",
+      },
+      {
+        kind: "improved",
+        text: "Pages of the PDF report now end between table rows and below charts, instead of cutting through the middle of a table or a chart.",
+      },
+    ],
+  },
+  {
     version: "2.0",
     date: "2026-12-14",
     summary: "Follow any team live, keep the class on the same week, an optional order advisor, and an experiment mode with a statistical debrief.",

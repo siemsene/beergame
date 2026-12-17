@@ -468,6 +468,37 @@ function isAdminEmailUser(user: admin.auth.UserRecord): boolean {
   return Boolean(adminEmail) && user.email?.toLowerCase() === adminEmail && user.emailVerified;
 }
 
+/**
+ * The site owner (verified ADMIN_EMAIL) whose profile is not an approved admin
+ * yet is made one. Needed because the owner normally registers through the
+ * instructor form before the email is verified, which creates a pending
+ * instructor profile with nobody around to approve it.
+ */
+async function promoteOwnerToAdmin(
+  user: admin.auth.UserRecord,
+  profileRef: admin.firestore.DocumentReference,
+  profile: InstructorDoc
+): Promise<boolean> {
+  if (!isAdminEmailUser(user)) {
+    return false;
+  }
+  if (profile.role === "admin" && profile.status === "approved") {
+    return false;
+  }
+  await profileRef.set(
+    {
+      role: "admin",
+      status: "approved",
+      emailVerified: true,
+      reviewedBy: user.uid,
+      reviewedAt: admin.firestore.FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await setAuthClaims(user.uid, "admin", "approved");
+  return true;
+}
+
 async function setAuthClaims(uid: string, role: UserRole | null, status: InstructorStatus | null) {
   if (!role || !status) {
     await admin.auth().setCustomUserClaims(uid, null);
@@ -507,7 +538,8 @@ export const ensureAdminProfile = onCall(
     const profileRef = db.collection("instructors").doc(uid);
     const profileSnap = await profileRef.get();
     if (profileSnap.exists) {
-      return { created: false };
+      const promoted = await promoteOwnerToAdmin(user, profileRef, profileSnap.data() as InstructorDoc);
+      return { created: promoted };
     }
 
     await profileRef.set({
@@ -630,6 +662,9 @@ export const syncEmailVerified = onCall(
     }
 
     const profile = profileSnap.data() as InstructorDoc;
+    if (await promoteOwnerToAdmin(user, profileRef, profile)) {
+      return { emailVerified: true };
+    }
     if (profile.emailVerified === true) {
       return { emailVerified: true };
     }

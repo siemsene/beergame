@@ -10,18 +10,16 @@ import AdminDashboard from "./components/AdminDashboard";
 import CompleteApplication, { ApplicationDraft } from "./components/CompleteApplication";
 import ChangelogPanel from "./components/ChangelogPanel";
 import { APP_VERSION } from "./changelog";
-import titleBg from "./beergametitle.webp";
+import Landing from "./components/Landing";
 import { auth, db } from "./firebase";
 import { ensureAdminProfile, requestVerificationEmail, syncEmailVerified } from "./api";
 import { InstructorProfile } from "./types/auth";
 import { describeFirebaseError } from "./utils/firebaseErrors";
+import { clearPlayerSession, hasPlayerSession } from "./utils/playerSession";
+import { takeJoinCodeFromUrl } from "./utils/joinCode";
 
-if (typeof document !== "undefined") {
-  document.documentElement.style.setProperty(
-    "--landing-hero-image",
-    `url(${titleBg})`
-  );
-}
+// A join link (?join=CODE) opens the join screen with the code filled in.
+const JOIN_CODE_FROM_LINK = takeJoinCodeFromUrl();
 
 type View = "home" | "instructor" | "join" | "player" | "practice";
 type DashboardTab = "instructor" | "admin" | "changelog";
@@ -38,7 +36,14 @@ function readLastSeenVersion(): string | null {
 type AuthLandingMode = "login" | "register" | "reset";
 
 const App: React.FC = () => {
-  const [view, setView] = useState<View>("home");
+  // A student who reloads the page (or whose phone reopens the tab) goes
+  // straight back to their game.
+  const [view, setView] = useState<View>(() =>
+    hasPlayerSession() ? "player" : JOIN_CODE_FROM_LINK ? "join" : "home"
+  );
+  const [joinCode, setJoinCode] = useState(JOIN_CODE_FROM_LINK);
+  // True while the instructor dashboard is running a game that needs it open.
+  const [hostGameActive, setHostGameActive] = useState(false);
   const [authLandingMode, setAuthLandingMode] = useState<AuthLandingMode>("login");
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>("instructor");
   const [lastSeenVersion, setLastSeenVersion] = useState<string | null>(readLastSeenVersion);
@@ -356,13 +361,15 @@ const App: React.FC = () => {
           ))}
         </div>
 
-        {activeDashboardTab === "instructor" && (
+        {/* Stays mounted behind the other tabs: this is what moves teams to the next week. */}
+        <div hidden={activeDashboardTab !== "instructor"}>
           <HostLobby
             userUid={user.uid}
             instructorEmail={profile.email}
             isAdmin={Boolean(isAdmin)}
+            onGameActiveChange={setHostGameActive}
           />
-        )}
+        </div>
 
         {isAdmin && activeDashboardTab === "admin" && <AdminDashboard />}
 
@@ -391,77 +398,44 @@ const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <div className="app-frame">
+      <div className={`app-frame${view === "home" ? " app-frame--landing" : ""}`}>
         {view === "home" && (
-          <div className="hero-panel landing-hero">
-            <div className="landing-topbar">
-              <button
-                className="btn-subtle landing-top-request"
-                onClick={() => {
-                  setAuthLandingMode("register");
-                  setView("instructor");
-                }}
-              >
-                Request Instructor Access
-              </button>
-            </div>
-
-            <div className="landing-header">
-              <h1 className="landing-title">The Beer Game</h1>
-              <p className="text-muted landing-subtitle">
-                Run multi-week supply chain rounds with live teams. Students join with a session
-                code. Instructors create and control game sessions. Anyone can play a quick
-                practice game against robots.
-              </p>
-            </div>
-
-            <div className="landing-role-grid">
-              <article className="landing-role-card">
-                <h3>Students / Players</h3>
-                <p>Have your session code ready, then join your team and role when prompted.</p>
-                <div className="landing-role-action">
-                  <button className="btn-primary landing-btn" onClick={() => setView("join")}>
-                    Join Game
-                  </button>
-                </div>
-              </article>
-              <article className="landing-role-card">
-                <h3>Try it yourself</h3>
-                <p>
-                  Play a practice game on your own against robot partners. No session code or
-                  sign-up needed, and you can put your name on the leaderboard.
-                </p>
-                <div className="landing-role-action">
-                  <button className="btn-primary landing-btn" onClick={() => setView("practice")}>
-                    Play Practice Game
-                  </button>
-                </div>
-              </article>
-              <article className="landing-role-card">
-                <h3>Instructors / Admin</h3>
-                <p>Create sessions, assign teams, monitor rounds, and review instructor access.</p>
-                <div className="landing-role-action">
-                  <button
-                    className="btn-primary landing-btn"
-                    onClick={() => {
-                      setAuthLandingMode("login");
-                      setView("instructor");
-                    }}
-                  >
-                    Instructor / Admin
-                  </button>
-                </div>
-              </article>
-            </div>
-
-            <p className="landing-version text-muted">Version {APP_VERSION}</p>
-          </div>
+          <Landing
+            version={APP_VERSION}
+            onJoin={(code) => {
+              setJoinCode(code);
+              setView("join");
+            }}
+            onPractice={() => setView("practice")}
+            onInstructor={() => {
+              setAuthLandingMode("login");
+              setView("instructor");
+            }}
+            onRequestAccess={() => {
+              setAuthLandingMode("register");
+              setView("instructor");
+            }}
+          />
         )}
 
         {view === "instructor" && (
           <div className="dashboard-stack">
             <div>
-              <button className="btn-subtle" onClick={() => setView("home")}>
+              <button
+                className="btn-subtle"
+                onClick={() => {
+                  if (
+                    hostGameActive &&
+                    !window.confirm(
+                      "Teams are still playing. If you leave the dashboard, they stop moving on to the next week until you open it again. Leave anyway?"
+                    )
+                  ) {
+                    return;
+                  }
+                  setHostGameActive(false);
+                  setView("home");
+                }}
+              >
                 Back
               </button>
             </div>
@@ -477,6 +451,7 @@ const App: React.FC = () => {
               </button>
             </div>
             <PlayerJoin
+              initialCode={joinCode}
               onJoined={() => {
                 setView("player");
               }}
@@ -484,7 +459,14 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {view === "player" && <PlayerView />}
+        {view === "player" && (
+          <PlayerView
+            onLeave={() => {
+              clearPlayerSession();
+              setView("home");
+            }}
+          />
+        )}
 
         {view === "practice" && (
           <div className="dashboard-stack">

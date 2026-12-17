@@ -18,9 +18,17 @@ export interface TutorialProgress {
   readyWeek: number;
 }
 
+/** The session's weekly costs per unit, so the tutorial quotes the real ones. */
+export interface TutorialCosts {
+  inventoryCost: number;
+  backlogCost: number;
+}
+
+const dollars = (x: number) => `$${x.toFixed(2)}`;
+
 export interface TutorialStep {
   title: string;
-  body: ReactNode;
+  body: ReactNode | ((costs: TutorialCosts) => ReactNode);
   /** CSS selector of the element to highlight; none = a centred card. */
   target?: string;
   /** "Do it" steps: what to do, shown as the call to action. */
@@ -64,11 +72,12 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   {
     title: "Inventory and backlog",
     target: '[data-tour="inventory"]',
-    body: (
+    body: (costs) => (
       <>
         <b>Inventory</b> is the beer in your warehouse. If you can&apos;t ship everything that was
         ordered, the rest becomes <b>backlog</b>: you still owe it and ship it as soon as beer arrives.
-        Every week, each unit in stock costs <b>$0.50</b> and each unit of backlog costs <b>$1.00</b>.
+        Every week, each unit in stock costs <b>{dollars(costs.inventoryCost)}</b> and each unit of
+        backlog costs <b>{dollars(costs.backlogCost)}</b>.
       </>
     ),
   },

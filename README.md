@@ -2,23 +2,19 @@
 
 This is an open-source implementation of the classic beer game by Jay Forrester. The beer game is an excellent introduction to supply chain management and illustrates the bullwhip effect to students.
 
-## Version Update
+## What the Game Offers
 
-We ran the game with two classes of 50 students at Koc University in Istanbul. It ran well, but we immediately spotted some features that would improve the experience.
-
-The most recent version includes the following changes:
-
-* The game now automatically shows the ending screen for players who have finished all rounds of the game
-* If players enter a negative order, the order is replaced with 0
-* If players enter an order above 50, they get a warning pop-up and are allowed to revise their order. Sometimes, players accidentally double-tap a key.
-* The ending graphs of orders have a standardized y-scale that maxes out at 25
-* The host can replace players with robo-players in the host screen; this is necessary when students sign in twice (creating a ghost in the system), or when students leave early.
-* Players who join late (after a session starts) can still join by replacing robo players
-* The host can tweak some game parameters in the upfront screen
-* The host can download a list of players after the session is complete
-* Added some AI-generated graphics to the sign-up and waiting screens
-* Improved session hosting and control
-* Added two optional features for beer game sessions: (1) an extra delay for orders (currently, orders placed in week t arrive upstream at t+1; with the extra delay, they arrive at t+2) and (2) backlog visibility (downstream partners can see the orders that are backlogged upstream). The host needs to activate these options during setup.
+* **Sessions with a code.** Instructors create a session and share its four-character code; students join with the code and a name, with no account.
+* **Automatic teams.** Students are assigned to teams and roles at random. Empty seats are filled by robot players ("Beer GPT"), which by default order like typical students, mistakes included, so teams with robots have no built-in advantage. A "steady" robot that passes orders through is available as a setting.
+* **Late joiners and drop-outs.** Students who join after the start take over robot seats or wait until the instructor seats them (in a new team if needed). The instructor can replace any student with a robot, for example when someone leaves early.
+* **Live monitoring.** The instructor sees which students have ordered, and can open any team or student to follow their stock, backlog and orders week by week.
+* **Session settings.** Number of weeks, inventory and backlog cost, the largest order allowed per week, an extra order delay, showing upstream backorders, showing each student their inventory position, and keeping all teams on the same week.
+* **Order advisor (optional).** A standard inventory rule (not an AI chatbot) suggests an order. Students can delegate to it, see its recommendation, or see the recommendation with an explanation; the data record whether they followed it.
+* **Experiment mode (optional).** Teams are randomly assigned to two to four conditions that differ in what students see, and the debrief compares the conditions with a permutation test.
+* **Several rounds.** After a round ends, the instructor can start another round with the same teams and changed settings, and compare the rounds.
+* **Debrief material.** A leaderboard with the bullwhip ratio, order charts for every team, a PDF report, and a download of the complete data as CSV files.
+* **For students.** A short hands-on tutorial while they wait, a beer avatar they build themselves, and a check that catches typos such as an order of 1,000.
+* **Practice mode.** Anyone can play a 30-week game alone against robots from the start page, without a session code, and put a name on a leaderboard.
 
 ## Versions and Change Log
 
@@ -28,7 +24,7 @@ To release a change, add a new entry at the top of `src/changelog.ts`. The versi
 
 ## Hosting
 
-I host this version of the game [here](https://go.wisc.edu/394776). I added a guide on how to set up hosting yourself, for free, [here](https://github.com/siemsene/beergame/blob/main/Howtohost.md).
+I host this version of the game [here](https://go.wisc.edu/394776). I added a guide on how to set up hosting yourself [here](https://github.com/siemsene/beergame/blob/main/Howtohost.md). Firebase's pay-as-you-go plan is required, but typical classroom use stays within its free limits.
 
 The hosted game runs on cloud services (Firebase). These services are free only up to certain daily usage limits. Above those limits, I incur out-of-pocket costs.
 
@@ -53,19 +49,25 @@ This version of the beer game is open source and has a [Creative Commons license
 
 I am currently hosting a version of this code [here](https://beer-game-f65a8.web.app/). You can use it for teaching if you like.
 
-To host a game, you first need an instructor account: click "Request Instructor Access", register, and verify your email address. Once your application is approved you can sign in and create a new session with a Game ID. You can share this ID with students, who can then log in with this game ID and a Name. This can be any name, but they should remember it, since if they get disconnected from the game, they can always reconnect using the Game ID and their name as long as the session is still running.
+To host a game, you first need an instructor account: click "Request Instructor Access", register, and verify your email address. Once your application is approved you can sign in and create a new session. The session gets a four-character code. The dashboard shows the code in large letters for the projector, plus a join link you can copy that fills the code in. Students join with the code (or the link) and a name. This can be any name, but they should remember it: if they get disconnected after the game has started, they can come back with the same code and name. A student who only reloads the page returns to the game automatically.
 
 You can test this out yourself with multiple browser tabs.
 
-You can monitor the lobby as the host and remove players if you want to. When all players have registered, you can start the game. The app will automatically assign students to teams and roles (at random) and fill teams with robo players (called Beer-GPT) if the number of students in the lobby is not divisible by 4.
+While students join, you can watch the lobby and remove players. Students can take a short tutorial and build a beer avatar while they wait. Review the session settings, then start the game. The app assigns students to teams and roles at random and fills the remaining seats with robot players (called Beer GPT) if the number of students is not divisible by 4.
+
+Keep the instructor dashboard open on the session while the game runs: your browser is what moves each team to its next week once all of its students have ordered. If you close it, teams wait until you open it again.
+
+You can end a round at any time. Sessions and their data are deleted automatically 30 days after they are created, so download what you want to keep.
 
 ## Game Rules
 
-The game uses the standard beer game demand and cost data. Shipping lead time is 2, but order lead time is only 1 - downstream partners will see the order placed in the prior period.
+The game uses the standard beer game demand and cost data: customers buy 4 units a week for the first four weeks and 8 units a week from week 5 on, every stage starts with 12 units in stock, holding a unit costs $0.50 a week and a unit of backlog costs $1.00 a week. Shipping lead time is 2 weeks, but order lead time is only 1: upstream partners see the order placed in the prior week. With the extra order delay turned on, they see it a week later.
 
-The game lasts 40 periods, but can be ended at any time in the host's view. Upon completion, the host will see a leaderboard and graphs for all supply chains, showing their orders. Each supply chain will see its own total costs, as well as a graph of all orders in the supply chain.
+The game lasts 40 weeks unless you change the setting, and can be ended at any time in the instructor dashboard. Upon completion, the instructor sees a leaderboard and order graphs for all supply chains. Each team sees its own total cost and a graph of all orders in its supply chain.
 
-Beer-GPT players will always place an order based on the demand they see, +/-1.
+Orders cannot be negative and cannot exceed the largest order per week set for the session (200 unless changed). An order that is far out of line with what the student has seen so far triggers a "did you mean it?" check first.
+
+By default, Beer GPT players order like typical students: they are modelled on the orders of students in past sessions. With the "steady" setting they pass on the order they receive, plus or minus 1.
 
 ## Feedback
 

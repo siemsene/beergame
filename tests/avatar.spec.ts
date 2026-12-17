@@ -72,6 +72,8 @@ test("a practice player can build a beer and it shows on the practice page", asy
   const preview = page.locator(".beer-builder-stage svg");
   await page.getByRole("button", { name: /Das Boot/ }).click();
   await page.getByRole("button", { name: "Stout" }).click();
+  // The starting beer is random and may be hazy.
+  await page.getByLabel(/Hazy/).uncheck();
   await page.getByRole("button", { name: /Towering/ }).click();
   await page.getByRole("button", { name: "Lots" }).click();
   await page.getByLabel("How full the glass is").fill("50");

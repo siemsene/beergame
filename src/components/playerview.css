@@ -25,10 +25,22 @@
 
 /* --- Waiting / lobby screens --- */
 .pv-waiting-screen {
-  min-height: 100vh;
-  background-size: cover;
-  background-position: center;
-  padding: 1.25rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border-radius: var(--pv-radius-lg);
+  border: 1px solid #f1dfae;
+  background: linear-gradient(135deg, #fffaf0 0%, #fff3d1 100%);
+}
+
+.pv-waiting-art {
+  display: block;
+  clear: both;
+  width: min(100%, 460px);
+  height: auto;
+  margin: 2rem auto 0;
+}
+
+.pv-waiting-screen h2 {
+  margin-top: 0;
 }
 
 .pv-lobby-me {
@@ -73,7 +85,56 @@
 
 /* --- Error / loading states --- */
 .pv-error {
-  color: red;
+  padding: 1.5rem;
+  text-align: center;
+  max-width: 34rem;
+  margin: 0 auto;
+}
+
+.pv-error .alert {
+  margin: 0 0 1rem;
+}
+
+.pv-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-height: 40vh;
+  color: #4a5a75;
+  font-weight: 600;
+}
+
+.pv-spinner {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 3px solid #dbe2ef;
+  border-top-color: #0e63c9;
+  animation: pv-spin 0.9s linear infinite;
+}
+
+@keyframes pv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pv-spinner {
+    animation: none;
+  }
+}
+
+.pv-code {
+  font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+}
+
+.pv-leave {
+  margin-top: 1.5rem;
+  font-size: 0.85rem;
+  opacity: 0.8;
 }
 
 .pv-game-over {
@@ -147,6 +208,7 @@
 
 /* --- Team progress meter --- */
 .pv-meter {
+  box-sizing: border-box;
   width: 300px;
   padding: 0.65rem 0.75rem;
   border-radius: var(--pv-radius);
@@ -229,7 +291,7 @@
   font-size: 1.3rem;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #000;
+  color: var(--pv-brown-dark);
   text-transform: uppercase;
 }
 
@@ -269,7 +331,7 @@
 }
 
 .pv-card-label {
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--pv-brown);
   margin-bottom: 0.35rem;
@@ -289,7 +351,8 @@
 }
 
 .pv-order-card-label {
-  font-size: 0.74rem;
+  display: block;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--pv-brown);
   margin-bottom: 0.3rem;
@@ -297,12 +360,34 @@
 
 .pv-order-input {
   width: 100%;
-  padding: 0.3rem 0.45rem;
-  border-radius: 0.45rem;
-  border: 1px solid var(--pv-border-dark);
+  min-height: 44px;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.6rem;
+  border: 2px solid var(--pv-border-dark);
   box-sizing: border-box;
   margin: 0 0 0.42rem;
   display: block;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--pv-brown-dark);
+  background: #fff;
+}
+
+.pv-order-input::placeholder {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: #8a7a55;
+}
+
+.pv-order-input:focus-visible {
+  outline: 3px solid rgba(14, 99, 201, 0.45);
+  outline-offset: 1px;
+  border-color: #0e63c9;
+}
+
+.pv-order-input:disabled {
+  background: #f6efdc;
+  border-color: var(--pv-border);
 }
 
 .pv-order-btn {
@@ -311,17 +396,23 @@
   border-radius: var(--pv-radius);
   border: none;
   box-sizing: border-box;
-  font-size: 0.84rem;
+  font-size: 0.95rem;
   line-height: 1.2;
   background: var(--pv-gold);
-  color: #fff;
-  font-weight: 600;
+  color: #3a2500;
+  font-weight: 700;
   cursor: pointer;
   display: block;
 }
 
+.pv-order-btn:hover:not(:disabled) {
+  background: #ffb81f;
+}
+
 .pv-order-btn:disabled {
-  background: #ccc;
+  background: #e6dfcf;
+  color: #6a5f48;
+  opacity: 1;
   cursor: default;
 }
 
@@ -404,13 +495,13 @@
 }
 
 .pv-pipeline-title {
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   color: var(--pv-brown);
   font-weight: 600;
 }
 
 .pv-pipeline-subtitle {
-  font-size: 0.65rem;
+  font-size: 0.72rem;
   color: var(--pv-brown);
 }
 
@@ -591,7 +682,7 @@
 }
 
 .pv-delay-box-label {
-  font-size: 0.65rem;
+  font-size: 0.7rem;
   color: var(--pv-brown);
   margin-bottom: 0.1rem;
 }
@@ -630,7 +721,7 @@
   position: absolute;
   top: 4px;
   left: 8px;
-  font-size: 0.6rem;
+  font-size: 0.7rem;
   color: var(--pv-brown-mid);
 }
 
@@ -709,7 +800,7 @@
 
 .pv-overlay-btn--primary {
   background: var(--pv-gold);
-  color: #fff;
+  color: #3a2500;
 }
 
 /* --- TruckLane --- */

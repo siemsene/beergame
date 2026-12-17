@@ -7,14 +7,21 @@ import { defaultConfig, GameConfig, TeamState } from "../../logic/gameModel";
 import type { BeerAvatar } from "../../logic/avatar";
 import { createPracticeTeam, practiceStep } from "../../logic/practice";
 import { PlayerBoard } from "../PlayerView";
-import { TUTORIAL_ROLE, TUTORIAL_STEPS, TutorialProgress } from "./tutorialSteps";
+import { TUTORIAL_ROLE, TUTORIAL_STEPS, TutorialCosts, TutorialProgress } from "./tutorialSteps";
 import "./tutorial.css";
 
 /** Short pause after an order so the board shows "submitted" before the week advances. */
 const ADVANCE_DELAY_MS = 500;
 
-function tutorialConfig(): GameConfig {
-  return { ...defaultConfig(), displayUpstreamBackorders: false, extraOrderDelay: false };
+function tutorialConfig(costs: Partial<TutorialCosts>): GameConfig {
+  const base = defaultConfig();
+  return {
+    ...base,
+    inventoryCost: costs.inventoryCost ?? base.inventoryCost,
+    backlogCost: costs.backlogCost ?? base.backlogCost,
+    displayUpstreamBackorders: false,
+    extraOrderDelay: false,
+  };
 }
 
 function tutorialTeam(): TeamState {
@@ -33,6 +40,9 @@ interface TutorialScreenProps {
   finalText?: React.ReactNode;
   /** The player's beer, shown on the practice board. */
   avatar?: BeerAvatar | null;
+  /** The session's weekly costs per unit (the standard $0.50 and $1.00 if not given). */
+  inventoryCost?: number;
+  backlogCost?: number;
 }
 
 export const TutorialScreen: React.FC<TutorialScreenProps> = ({
@@ -42,8 +52,10 @@ export const TutorialScreen: React.FC<TutorialScreenProps> = ({
   note,
   finalText,
   avatar = null,
+  inventoryCost,
+  backlogCost,
 }) => {
-  const config = useMemo(() => tutorialConfig(), []);
+  const config = useMemo(() => tutorialConfig({ inventoryCost, backlogCost }), [inventoryCost, backlogCost]);
   const [team, setTeam] = useState<TeamState>(tutorialTeam);
   const [readyWeek, setReadyWeek] = useState(0);
   const [index, setIndex] = useState(0);
@@ -69,7 +81,8 @@ export const TutorialScreen: React.FC<TutorialScreenProps> = ({
   const step = TUTORIAL_STEPS[index];
   const last = index === TUTORIAL_STEPS.length - 1;
   const done = step.waitFor ? step.waitFor(progress) : true;
-  const body = last && finalText ? finalText : step.body;
+  const stepBody = typeof step.body === "function" ? step.body(config) : step.body;
+  const body = last && finalText ? finalText : stepBody;
 
   return (
     <div className="tut-screen">

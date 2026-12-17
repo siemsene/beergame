@@ -16,13 +16,13 @@ import {
 import { BeerAvatar, randomAvatar, sanitizeAvatar } from "../logic/avatar";
 import { readLastAvatar, rememberAvatar } from "../utils/avatarStorage";
 import { counterSteps } from "../utils/counterSteps";
+import { PLAYER_ROLE_KEY, readPlayerSession } from "../utils/playerSession";
 import { inventoryPosition } from "../logic/inventoryPosition";
 import { isUnusuallyLarge, maxOrderOf, OrderContext } from "../logic/orderLimits";
 import { adviseOrder, explainAdvice } from "../logic/advisor";
 import { effectiveConfig } from "../logic/experiment";
 import { teamIsReady } from "../logic/syncWeeks";
 import { heartbeatPlayer, setPlayerAvatar, setTutorialStatus, submitPlayerOrder } from "../api";
-import waitingBg from "../waitingscreen.webp";
 import TeamOrdersLineChart from "./charts/TeamOrdersLineChart";
 import TutorialScreen from "./tutorial/Tutorial";
 import BeerAvatarView from "./avatar/BeerAvatar";
@@ -32,10 +32,6 @@ import CheersClink, { CheersSeat } from "./avatar/CheersClink";
 import { ROLE_LABELS } from "./charts/chartConstants";
 import "./playerview.css";
 
-const PLAYER_GAME_CODE_KEY = "beerGame_player_gameCode";
-const PLAYER_ID_KEY = "beerGame_player_playerId";
-const PLAYER_ROLE_KEY = "beerGame_player_role";
-const PLAYER_TOKEN_KEY = "beerGame_player_sessionToken";
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const HEARTBEAT_FAILURE_DISCONNECT_COUNT = 3;
 const OVERSTOCK_THRESHOLD = 40;
@@ -64,8 +60,13 @@ interface PlayerData {
 type GameSessionStatus = "lobby" | "in_progress" | "ended";
 type Phase = 0 | 1 | 2 | 3 | 4; // 1: receiving, 2: reveal demand, 3: shipping, 4: costs
 
-const PlayerView: React.FC = () => {
-  const [storedSession] = useState(getStoredPlayerSession);
+interface PlayerViewProps {
+  /** Leave the game on this device and go back to the start page. */
+  onLeave?: () => void;
+}
+
+const PlayerView: React.FC<PlayerViewProps> = ({ onLeave }) => {
+  const [storedSession] = useState(readPlayerSession);
   const hasStoredSession =
     Boolean(storedSession.gameCode) && Boolean(storedSession.playerId) && Boolean(storedSession.sessionToken);
 
@@ -84,6 +85,8 @@ const PlayerView: React.FC = () => {
   const [browserOnline, setBrowserOnline] = useState<boolean>(navigator.onLine);
   const [orderSubmitFailed, setOrderSubmitFailed] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  // The last order was refused because this seat was opened somewhere else.
+  const [seatOpenedElsewhere, setSeatOpenedElsewhere] = useState(false);
   // Tutorial status saved on this device until the server copy arrives, and
   // whether the student reopened the tutorial to do it again.
   const [localTutorial, setLocalTutorial] = useState<TutorialStatus | null>(null);
@@ -92,8 +95,14 @@ const PlayerView: React.FC = () => {
   // the student opened the builder (again) or chose to skip it.
   const [localAvatar, setLocalAvatar] = useState<BeerAvatar | null>(null);
   const [builderOpen, setBuilderOpen] = useState(false);
+  // Heartbeats only run in the lobby, so missed ones only count there: a
+  // student whose connection dropped in the lobby must not stay locked out
+  // once the game is running.
+  const heartbeatActive = !gameStatus || gameStatus === "lobby";
   const isDisconnected =
-    !browserOnline || heartbeatFailureCount >= HEARTBEAT_FAILURE_DISCONNECT_COUNT || orderSubmitFailed;
+    !browserOnline ||
+    (heartbeatActive && heartbeatFailureCount >= HEARTBEAT_FAILURE_DISCONNECT_COUNT) ||
+    orderSubmitFailed;
 
   // Game subscription
   useEffect(() => {
@@ -108,6 +117,9 @@ const PlayerView: React.FC = () => {
       setGameStatus(toGameStatus(data.status));
       setConfig(isGameConfig(data.config) ? data.config : null);
       setRound(typeof data.round === "number" && data.round >= 1 ? data.round : 1);
+    }, (err) => {
+      if (import.meta.env.DEV) console.error(err);
+      setError("This game is no longer available. It may have expired or been deleted.");
     });
     return unsub;
   }, [gameCode]);
@@ -192,7 +204,12 @@ const PlayerView: React.FC = () => {
   }, [gameCode, player?.teamId]);
 
   useEffect(() => {
-    const onOnline = () => setBrowserOnline(true);
+    const onOnline = () => {
+      setBrowserOnline(true);
+      // Back online: let the student try a failed order again.
+      setOrderSubmitFailed(false);
+      setOrderError(null);
+    };
     const onOffline = () => setBrowserOnline(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -249,18 +266,60 @@ const PlayerView: React.FC = () => {
       setHeartbeatFailureCount(0);
       setOrderSubmitFailed(false);
       setOrderError(null);
-    } catch {
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code ?? "";
       setOrderSubmitFailed(true);
-      setOrderError("Order failed to submit. Check your connection and try again.");
+      setSeatOpenedElsewhere(code.includes("permission-denied"));
+      setOrderError(
+        code.includes("permission-denied")
+          ? "Your order was not sent: this seat was opened in another tab or on another device. Continue there, or leave this game and join again with the same name."
+          : code.includes("resource-exhausted")
+            ? "Your order was not sent: too many tries in a short time. Wait a few seconds, then try again."
+            : "Your order was not sent. Check your connection and try again."
+      );
     }
   };
 
+  const retryAfterFailedOrder = () => {
+    setOrderSubmitFailed(false);
+    setOrderError(null);
+  };
+
+  const leaveLink = (confirmText?: string) =>
+    onLeave ? (
+      <p className="pv-leave">
+        <button
+          type="button"
+          className="btn-link"
+          onClick={() => {
+            if (!confirmText || window.confirm(confirmText)) onLeave();
+          }}
+        >
+          Leave this game
+        </button>
+      </p>
+    ) : null;
+
   if (error) {
-    return <div className="pv-error">{error}</div>;
+    return (
+      <div className="pv-error" role="alert">
+        <p className="alert alert-error">{error}</p>
+        {onLeave && (
+          <button type="button" className="btn-primary" onClick={onLeave}>
+            Back to the start page
+          </button>
+        )}
+      </div>
+    );
   }
 
   if (!player || !gameCode || !gameStatus || !config) {
-    return <div>Loading player session…</div>;
+    return (
+      <div className="pv-loading" role="status">
+        <span className="pv-spinner" aria-hidden="true" />
+        Getting your game ready…
+      </div>
+    );
   }
 
   const hasCompletedAllWeeks =
@@ -320,6 +379,8 @@ const PlayerView: React.FC = () => {
         playerName={player.name}
         avatar={myAvatar}
         note="your instructor will start the game soon"
+        inventoryCost={config.inventoryCost}
+        backlogCost={config.backlogCost}
         onDone={() => closeTutorial("done")}
         onSkip={() => closeTutorial("skipped")}
       />
@@ -347,6 +408,16 @@ const PlayerView: React.FC = () => {
       </div>
     ) : null;
 
+  const waitingArt = (
+    <img
+      className="pv-waiting-art"
+      src="/assets/waiting-truck-cat.webp"
+      width={1163}
+      height={474}
+      alt="A parked delivery truck beside a stack of beer crates, with a cat asleep on top"
+    />
+  );
+
   const tutorialLine = tutorialOffered ? (
     <p className="pv-tutorial-line">
       {tutorialStatus === "done" ? "✔ You finished the tutorial. " : "You skipped the tutorial. "}
@@ -358,29 +429,26 @@ const PlayerView: React.FC = () => {
 
   if (gameStatus === "lobby") {
     return (
-      <div
-        className="pv-waiting-screen"
-        style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9)), url(${waitingBg})` }}
-      >
+      <div className="pv-waiting-screen">
         {lobbyBeer}
-        <h2>Lobby</h2>
+        <h2>You&apos;re in, {player.name}!</h2>
         <p>
-          Hi <strong>{player.name}</strong>, you have joined game{" "}
-          <code>{gameCode}</code>.
+          You have joined session <strong className="pv-code">{gameCode}</strong>. Keep this page
+          open: when your instructor starts the game, it switches to your team and role by itself.
         </p>
-        <p>The host is still setting up teams. Please wait until the game starts.</p>
         {tutorialLine}
         {shelf}
+        {waitingArt}
+        {leaveLink(
+          "Leave this game? Your name stays taken in this session, so you would need a different name to join it again."
+        )}
       </div>
     );
   }
 
   if (gameStatus === "in_progress" && (!player.teamId || !player.role)) {
     return (
-      <div
-        className="pv-waiting-screen"
-        style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9)), url(${waitingBg})` }}
-      >
+      <div className="pv-waiting-screen">
         {player.removedByHost ? (
           <>
             <h2>You are not on a team right now</h2>
@@ -402,6 +470,8 @@ const PlayerView: React.FC = () => {
             {shelf}
           </>
         )}
+        {waitingArt}
+        {leaveLink()}
       </div>
     );
   }
@@ -455,12 +525,18 @@ const PlayerView: React.FC = () => {
           If your instructor starts another round, keep this page open: it will
           switch to the new round automatically.
         </p>
+        {leaveLink()}
       </div>
     );
   }
 
   if (!team || !player.role) {
-    return <div>Loading team state…</div>;
+    return (
+      <div className="pv-loading" role="status">
+        <span className="pv-spinner" aria-hidden="true" />
+        Finding your team…
+      </div>
+    );
   }
 
   const myRole = player.role;
@@ -481,6 +557,8 @@ const PlayerView: React.FC = () => {
       connectionHealthy={!isDisconnected}
       showDisconnectOverlay={isDisconnected}
       orderError={orderError}
+      onRetryConnection={browserOnline && orderSubmitFailed ? retryAfterFailedOrder : undefined}
+      onLeave={seatOpenedElsewhere ? onLeave : undefined}
       avatar={myAvatar}
     />
   );
@@ -503,6 +581,10 @@ interface PlayerBoardProps {
   connectionHealthy: boolean;
   showDisconnectOverlay: boolean;
   orderError?: string | null;
+  /** Lets the student close the "connection lost" message after a failed order and try again. */
+  onRetryConnection?: () => void;
+  /** Leave the game on this device (offered when the seat was opened somewhere else). */
+  onLeave?: () => void;
   /** Called each time the week's animation finishes and an order can be placed (tutorial). */
   onReadyToOrder?: (week: number) => void;
   /** The player's beer, shown next to the team name. */
@@ -519,6 +601,8 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   connectionHealthy,
   showDisconnectOverlay,
   orderError,
+  onRetryConnection,
+  onLeave,
   onReadyToOrder,
   avatar = null,
 }) => {
@@ -610,6 +694,17 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
     downDelay1: partnerDownstream ? partnerDownstream.delay1 : 0,
     downDelay2: partnerDownstream ? partnerDownstream.delay2 : 0,
   });
+
+  // On a laptop the cursor goes straight to the order box when ordering opens,
+  // so a week can be played from the keyboard. Not on phones (it would pop up
+  // the keyboard over the board) and not under the tutorial's coach.
+  const orderInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!canOrder || orderAlreadySubmitted || !connectionHealthy) return;
+    if (typeof window.matchMedia !== "function" || !window.matchMedia("(pointer: fine)").matches) return;
+    if (document.querySelector('[role="dialog"]')) return;
+    orderInputRef.current?.focus({ preventScroll: true });
+  }, [canOrder, orderAlreadySubmitted, connectionHealthy, week]);
 
   // When ordering opened this week, to report how long the decision took.
   const orderingOpenedAtRef = useRef<number | null>(null);
@@ -779,8 +874,8 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
       setDisplayDownDelay1(target.downDelay1);
       setDisplayDownDelay2(target.downDelay2);
 
-      const targetInvCost = target.inventory * 0.5;
-      const targetBacklogCost = target.backlog * 1.0;
+      const targetInvCost = target.inventory * config.inventoryCost;
+      const targetBacklogCost = target.backlog * config.backlogCost;
       setDisplayInvCost(targetInvCost);
       setDisplayBacklogCost(targetBacklogCost);
 
@@ -916,8 +1011,8 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
 
         if (p === 4) {
           // 4) Costs reveal + enable ordering
-          const targetInvCost = target.inventory * 0.5;
-          const targetBacklogCost = target.backlog * 1.0;
+          const targetInvCost = target.inventory * config.inventoryCost;
+          const targetBacklogCost = target.backlog * config.backlogCost;
           animateNumber(0, targetInvCost, 500, setDisplayInvCost);
           animateNumber(0, targetBacklogCost, 500, setDisplayBacklogCost);
           setCanOrder(true);
@@ -1156,19 +1251,31 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
               />
             </div>
             <div className="pv-order-card" data-tour="order">
-              <div className="pv-order-card-label">
-                Place your order for week {week}
-              </div>
+              <label className="pv-order-card-label" htmlFor="pv-order-input">
+                {isFactory ? "How much do you brew" : "Place your order"} for week {week}
+              </label>
               <input
+                id="pv-order-input"
+                ref={orderInputRef}
                 className="pv-order-input"
                 type="number"
+                inputMode="numeric"
                 min={0}
                 max={maxOrder}
+                step={1}
+                placeholder={canOrder && !orderAlreadySubmitted ? "Number of units" : ""}
                 value={orderInput}
                 onChange={(e) => setOrderInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (!submitDisabled) handleSubmit();
+                  }
+                }}
                 disabled={orderAlreadySubmitted || !canOrder || !connectionHealthy}
               />
               <button
+                type="button"
                 className="pv-order-btn"
                 onClick={handleSubmit}
                 disabled={submitDisabled}
@@ -1181,7 +1288,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                   ? "Reconnect to submit"
                   : canOrder
                   ? "Submit order"
-                  : "Please wait for animations…"}
+                  : "Deliveries arriving…"}
               </button>
             </div>
           </div>
@@ -1314,8 +1421,15 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
 
       {showDisconnectOverlay && (
         <OverlayCard
-          title="Connection lost"
-          actions={[]}
+          title={orderError ? "Order not sent" : "Connection lost"}
+          actions={
+            onRetryConnection
+              ? [
+                  { label: "Try again", variant: "primary" as const, onClick: onRetryConnection },
+                  ...(onLeave ? [{ label: "Leave this game", onClick: onLeave }] : []),
+                ]
+              : []
+          }
         >
           {orderError || "Your connection to Firebase appears offline. Reconnect to continue and submit orders."}
         </OverlayCard>
@@ -1641,26 +1755,6 @@ function isGameConfig(value: unknown): value is GameConfig {
     Array.isArray(cfg.customerDemand) &&
     typeof cfg.extraOrderDelay === "boolean"
   );
-}
-
-function getStoredPlayerSession(): {
-  gameCode: string | null;
-  playerId: string | null;
-  sessionToken: string | null;
-} {
-  if (typeof window === "undefined") {
-    return {
-      gameCode: null,
-      playerId: null,
-      sessionToken: null,
-    };
-  }
-
-  return {
-    gameCode: sessionStorage.getItem(PLAYER_GAME_CODE_KEY),
-    playerId: sessionStorage.getItem(PLAYER_ID_KEY),
-    sessionToken: sessionStorage.getItem(PLAYER_TOKEN_KEY),
-  };
 }
 
 export default PlayerView;

@@ -35,7 +35,8 @@ import {
 import BarShelf from "./avatar/BarShelf";
 import { robotStyleOf } from "../logic/robotOrders";
 import { DEFAULT_MAX_ORDER, maxOrderOf } from "../logic/orderLimits";
-import { classWeek, playTeamWeek, teamsToAdvance, weekProgress } from "../logic/syncWeeks";
+import { classWeek, playTeamWeek, teamIsReady, teamsToAdvance, weekProgress } from "../logic/syncWeeks";
+import { joinLinkFor } from "../utils/joinCode";
 import {
   ADVISOR_LABELS,
   armOf,
@@ -64,6 +65,8 @@ interface Props {
   userUid: string;
   instructorEmail: string;
   isAdmin: boolean;
+  /** Told whenever a game that needs this dashboard open starts or stops. */
+  onGameActiveChange?: (active: boolean) => void;
 }
 
 interface LobbyPlayer {
@@ -95,7 +98,7 @@ interface SessionLite {
 type SessionStatusFilter = "all" | SessionLite["status"];
 type FeedbackTone = "success" | "error";
 
-const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
+const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin, onGameActiveChange }) => {
   const [gameCode, setGameCode] = useState<string | null>(null);
   const [gameStatus, setGameStatus] = useState<"lobby" | "in_progress" | "ended" | null>(null);
   const [config, setConfig] = useState<GameConfig | null>(null);
@@ -122,7 +125,46 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   const [detail, setDetail] = useState<{ teamId: string; role: Role | null } | null>(null);
   const advancingTeamsRef = useRef<Set<string>>(new Set());
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const advanceRetryTimerRef = useRef<number | null>(null);
+  const [advanceRetry, setAdvanceRetry] = useState(0);
+  const [startBusy, setStartBusy] = useState(false);
   const reportRef = useRef<HTMLDivElement | null>(null);
+
+  // While teams are playing, this page is what moves them to the next week:
+  // tell the app, and have the browser ask before the tab is closed.
+  const gameIsRunning = Boolean(gameCode) && gameStatus === "in_progress";
+  useEffect(() => {
+    onGameActiveChange?.(gameIsRunning);
+    if (!gameIsRunning) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      onGameActiveChange?.(false);
+    };
+  }, [gameIsRunning, onGameActiveChange]);
+
+  // Confirmation messages show as a toast; successes clear themselves.
+  useEffect(() => {
+    if (!feedback || feedback.tone === "error") return;
+    const id = window.setTimeout(() => setFeedback(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [feedback]);
+
+  const [linkCopied, setLinkCopied] = useState(false);
+  const copyJoinLink = async () => {
+    if (!gameCode) return;
+    try {
+      await navigator.clipboard.writeText(joinLinkFor(gameCode));
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2500);
+    } catch {
+      setFeedback({ tone: "error", message: "Could not copy the link. Select it and copy it by hand." });
+    }
+  };
 
   useEffect(() => {
     const stored = localStorage.getItem(HOST_GAME_CODE_KEY);
@@ -167,6 +209,11 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       setConfig(null);
       return;
     }
+    // The session document also changes whenever a student joins. Only take
+    // over the settings and notes when they really changed on the server, so
+    // edits the instructor has not saved yet are not wiped by a student joining.
+    let seenConfigJson: string | null = null;
+    let seenNotes: string | null = null;
     return onSnapshot(doc(db, "games", gameCode), (snap) => {
       if (!snap.exists()) {
         setGameCode(null);
@@ -177,11 +224,18 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       setGameStatus(toSessionStatus(data.status));
       setRound(typeof data.round === "number" && data.round >= 1 ? data.round : 1);
       const nextCfg = isGameConfig(data.config) ? data.config : defaultConfig();
-      setConfig(nextCfg);
-      setConfigDraft(nextCfg);
+      const nextCfgJson = JSON.stringify(nextCfg);
+      if (nextCfgJson !== seenConfigJson) {
+        seenConfigJson = nextCfgJson;
+        setConfig(nextCfg);
+        setConfigDraft(nextCfg);
+      }
       const nextNotes = typeof data.notes === "string" ? data.notes : "";
-      setNotes(nextNotes);
-      setSavedNotes(nextNotes);
+      if (nextNotes !== seenNotes) {
+        seenNotes = nextNotes;
+        setNotes(nextNotes);
+        setSavedNotes(nextNotes);
+      }
     });
   }, [gameCode]);
 
@@ -265,21 +319,40 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
 
   useEffect(() => {
     if (!gameCode || !config || gameStatus !== "in_progress") return;
+    let cancelled = false;
+    const advanceTeam = async (team: TeamState): Promise<boolean> => {
+      advancingTeamsRef.current.add(team.id);
+      try {
+        const teamRef = doc(db, "games", gameCode, "teams", team.id);
+        // Played from the team as stored right now, not from the copy on this
+        // screen: a student may have just taken a robot seat, and a second open
+        // dashboard may already have played this week.
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(teamRef);
+          if (!snap.exists()) return;
+          const live = { ...(snap.data() as TeamState), id: snap.id };
+          if (live.currentWeek !== team.currentWeek || !teamIsReady(live)) return;
+          tx.update(teamRef, playTeamWeek(live, config, round) as unknown as Record<string, unknown>);
+        });
+        return true;
+      } catch (err) {
+        if (import.meta.env.DEV) console.error(err);
+        return false;
+      } finally {
+        advancingTeamsRef.current.delete(team.id);
+      }
+    };
     const run = async () => {
       // With synchronized weeks, teams on the same week only move on together.
       const ready = new Set(teamsToAdvance(teams, config));
-      for (const team of teams) {
-        if (!ready.has(team.id) || advancingTeamsRef.current.has(team.id)) continue;
-        try {
-          advancingTeamsRef.current.add(team.id);
-          const nextTeam = playTeamWeek(team, config, round);
-          await updateDoc(
-            doc(db, "games", gameCode, "teams", team.id),
-            nextTeam as unknown as Record<string, unknown>
-          );
-        } finally {
-          advancingTeamsRef.current.delete(team.id);
-        }
+      const due = teams.filter((team) => ready.has(team.id) && !advancingTeamsRef.current.has(team.id));
+      const results = await Promise.all(due.map(advanceTeam));
+      // A week that could not be saved (connection dropped) is tried again shortly.
+      if (!cancelled && results.includes(false)) {
+        advanceRetryTimerRef.current = window.setTimeout(() => {
+          advanceRetryTimerRef.current = null;
+          setAdvanceRetry((n) => n + 1);
+        }, 3000);
       }
     };
     if (autoAdvanceTimerRef.current !== null) {
@@ -290,12 +363,17 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
       void run();
     }, 300);
     return () => {
+      cancelled = true;
       if (autoAdvanceTimerRef.current !== null) {
         window.clearTimeout(autoAdvanceTimerRef.current);
         autoAdvanceTimerRef.current = null;
       }
+      if (advanceRetryTimerRef.current !== null) {
+        window.clearTimeout(advanceRetryTimerRef.current);
+        advanceRetryTimerRef.current = null;
+      }
     };
-  }, [gameCode, config, gameStatus, teams, round]);
+  }, [gameCode, config, gameStatus, teams, round, advanceRetry]);
 
   const sanitizeConfig = (cfg: GameConfig): GameConfig => {
     const nWeeks = Math.max(1, Math.round(cfg.nWeeks));
@@ -376,7 +454,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
   };
 
   const startGame = async () => {
-    if (!gameCode || !config || players.length === 0) return;
+    if (!gameCode || !config || players.length === 0 || startBusy) return;
     const stillInTutorial = tutorialEnabledOf(config) ? players.filter((p) => !p.tutorial).length : 0;
     if (
       stillInTutorial > 0 &&
@@ -387,6 +465,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
     ) {
       return;
     }
+    setStartBusy(true);
     try {
       await saveConfig();
       const gameRef = doc(db, "games", gameCode);
@@ -466,6 +545,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
     } catch (err) {
       if (import.meta.env.DEV) console.error(err);
       setFeedback({ tone: "error", message: "Unable to start game." });
+    } finally {
+      setStartBusy(false);
     }
   };
 
@@ -523,6 +604,16 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
 
   const endSession = async () => {
     if (!gameCode) return;
+    if (
+      gameStatus === "in_progress" &&
+      !window.confirm(
+        `End round ${round} of session ${gameCode} now?\n\n` +
+          "Every team stops at the week it is on and students see the final screen. " +
+          "A round that has ended cannot be continued."
+      )
+    ) {
+      return;
+    }
     try {
       await updateDoc(doc(db, "games", gameCode), { status: "ended" });
       setFeedback({
@@ -915,6 +1006,35 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             </div>
           </div>
 
+          {gameStatus !== "ended" && (
+            <div className="join-card">
+              <div>
+                <div className="join-card-label">
+                  {gameStatus === "lobby" ? "Students join with this code" : "Latecomers can still join with this code"}
+                </div>
+                <div className="join-card-code" aria-label={`Session code ${gameCode.split("").join(" ")}`}>
+                  {gameCode.split("").map((ch, i) => (
+                    <span key={i} aria-hidden="true">
+                      {ch}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="join-card-link">
+                <p>
+                  Show this on the projector. Students open <strong>{window.location.host}</strong>, press
+                  Join Game and type the code. Or share the link, which fills the code in for them:
+                </p>
+                <div className="join-card-link-row">
+                  <code>{joinLinkFor(gameCode)}</code>
+                  <button type="button" className="btn-subtle" onClick={copyJoinLink}>
+                    {linkCopied ? "Copied" : "Copy link"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="form-grid">
             <div className="field">
               <label htmlFor="cfg-weeks">Total weeks</label>
@@ -979,72 +1099,68 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             </div>
           </div>
 
-          <div className="checkbox-row">
-            <label className="checkbox-control" htmlFor="cfg-extra-order-delay">
-              <input
-                id="cfg-extra-order-delay"
-                type="checkbox"
-                checked={Boolean(configDraft.extraOrderDelay)}
-                onChange={(e) =>
-                  setConfigDraft((p) => ({ ...p, extraOrderDelay: e.target.checked }))
-                }
-              />
-              Use extra order delay
-            </label>
-            <label className="checkbox-control" htmlFor="cfg-show-upstream-backorders">
-              <input
-                id="cfg-show-upstream-backorders"
-                type="checkbox"
-                checked={Boolean(configDraft.displayUpstreamBackorders)}
-                onChange={(e) =>
-                  setConfigDraft((p) => ({
-                    ...p,
-                    displayUpstreamBackorders: e.target.checked,
-                  }))
-                }
-              />
-              Show upstream backorders
-            </label>
-            <label className="checkbox-control" htmlFor="cfg-inventory-position">
-              <input
-                id="cfg-inventory-position"
-                type="checkbox"
-                checked={Boolean(configDraft.showInventoryPosition)}
-                onChange={(e) =>
-                  setConfigDraft((p) => ({ ...p, showInventoryPosition: e.target.checked }))
-                }
-              />
-              Show inventory position
-            </label>
-            <label className="checkbox-control" htmlFor="cfg-tutorial">
-              <input
-                id="cfg-tutorial"
-                type="checkbox"
-                checked={tutorialEnabledOf(configDraft)}
-                onChange={(e) => setConfigDraft((p) => ({ ...p, tutorial: e.target.checked }))}
-              />
-              Offer students a tutorial
-            </label>
-            <label className="checkbox-control" htmlFor="cfg-avatars">
-              <input
-                id="cfg-avatars"
-                type="checkbox"
-                checked={avatarsEnabledOf(configDraft)}
-                onChange={(e) => setConfigDraft((p) => ({ ...p, avatars: e.target.checked }))}
-              />
-              Let students build a beer avatar
-            </label>
+          <div className="option-list">
+            <div className="option-item">
+              <label className="checkbox-control" htmlFor="cfg-extra-order-delay">
+                <input
+                  id="cfg-extra-order-delay"
+                  type="checkbox"
+                  checked={Boolean(configDraft.extraOrderDelay)}
+                  onChange={(e) => setConfigDraft((p) => ({ ...p, extraOrderDelay: e.target.checked }))}
+                />
+                Use extra order delay
+              </label>
+              <p className="field-help">Orders take one more week to reach the supplier, which makes the chain harder to manage.</p>
+            </div>
+            <div className="option-item">
+              <label className="checkbox-control" htmlFor="cfg-show-upstream-backorders">
+                <input
+                  id="cfg-show-upstream-backorders"
+                  type="checkbox"
+                  checked={Boolean(configDraft.displayUpstreamBackorders)}
+                  onChange={(e) => setConfigDraft((p) => ({ ...p, displayUpstreamBackorders: e.target.checked }))}
+                />
+                Show upstream backorders
+              </label>
+              <p className="field-help">Students see how many units their supplier still owes them.</p>
+            </div>
+            <div className="option-item">
+              <label className="checkbox-control" htmlFor="cfg-inventory-position">
+                <input
+                  id="cfg-inventory-position"
+                  type="checkbox"
+                  checked={Boolean(configDraft.showInventoryPosition)}
+                  onChange={(e) => setConfigDraft((p) => ({ ...p, showInventoryPosition: e.target.checked }))}
+                />
+                Show inventory position
+              </label>
+              <p className="field-help">Students see stock minus backlog plus everything on order. Losing track of what is on its way is a big cause of the bullwhip effect, so this works well as the change for a second round.</p>
+            </div>
+            <div className="option-item">
+              <label className="checkbox-control" htmlFor="cfg-tutorial">
+                <input
+                  id="cfg-tutorial"
+                  type="checkbox"
+                  checked={tutorialEnabledOf(configDraft)}
+                  onChange={(e) => setConfigDraft((p) => ({ ...p, tutorial: e.target.checked }))}
+                />
+                Offer students a tutorial
+              </label>
+              <p className="field-help">A short hands-on tour of the game screen while students wait. It explains the screen and the rules only, with no tips on how much to order, and they can skip it.</p>
+            </div>
+            <div className="option-item">
+              <label className="checkbox-control" htmlFor="cfg-avatars">
+                <input
+                  id="cfg-avatars"
+                  type="checkbox"
+                  checked={avatarsEnabledOf(configDraft)}
+                  onChange={(e) => setConfigDraft((p) => ({ ...p, avatars: e.target.checked }))}
+                />
+                Let students build a beer avatar
+              </label>
+              <p className="field-help">Students pick a glass, beer, foam and fill level, shown on the lobby&apos;s bar shelf. When off, everyone gets a random beer.</p>
+            </div>
           </div>
-          <p className="field-help">
-            Inventory position shows each student their inventory minus backlog plus everything they
-            have on order but not yet received. Students usually lose track of what is already on its
-            way, which is a big cause of the bullwhip effect, so try it as a change for a second round and
-            compare. The tutorial is a short hands-on tour of the game screen that students can take while they
-            wait for the game to start (or for a seat). They can skip it. It explains the screen and the
-            rules only, with no tips on how much to order. With beer avatars on, students first pick a
-            glass, beer, foam and fill level; they show up on the lobby&apos;s bar shelf. With it off,
-            everyone gets a random beer.
-          </p>
 
           <div className="field" style={{ marginTop: "0.9rem" }}>
             <label htmlFor="cfg-robot-style">Robot players</label>
@@ -1066,7 +1182,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
             </p>
           </div>
 
-          <div className="checkbox-row" style={{ marginTop: "0.9rem" }}>
+          <div className="checkbox-row checkbox-row--strong" style={{ marginTop: "0.9rem" }}>
             <label className="checkbox-control" htmlFor="cfg-sync-weeks">
               <input
                 id="cfg-sync-weeks"
@@ -1134,12 +1250,25 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
           </div>
 
           <div className="actions-row">
-            <button className="btn-primary" onClick={saveConfig} disabled={!configIsDirty}>
-              Save settings
+            <button
+              className={gameStatus === "lobby" ? "btn-subtle" : "btn-primary"}
+              onClick={saveConfig}
+              disabled={!configIsDirty}
+            >
+              {configIsDirty ? "Save settings" : "Settings saved"}
             </button>
             {gameStatus === "lobby" && (
-              <button className="btn-subtle" onClick={startGame} disabled={players.length === 0}>
-                Start game
+              <button
+                className="btn-primary btn-start"
+                onClick={startGame}
+                disabled={players.length === 0 || startBusy}
+                title={players.length === 0 ? "Wait until at least one student has joined" : undefined}
+              >
+                {startBusy
+                  ? "Starting…"
+                  : players.length === 0
+                    ? "Start game (no students yet)"
+                    : `Start game with ${players.length} student${players.length === 1 ? "" : "s"}`}
               </button>
             )}
             {gameStatus === "ended" && (
@@ -1160,9 +1289,10 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               are moved to week 1 automatically. Earlier rounds stay available in the results below.
             </p>
           )}
-          {!configIsDirty && (
-            <p className="field-help" style={{ marginTop: "0.6rem" }}>
-              No unsaved changes.
+          {configIsDirty && (
+            <p className="field-help field-help-warning" style={{ marginTop: "0.6rem" }} role="status">
+              You have unsaved changes.
+              {gameStatus === "lobby" ? " Starting the game saves them too." : ""}
             </p>
           )}
         </section>
@@ -1172,8 +1302,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
         <section className="panel">
           <div className="section-header">
             <div>
-              <h3>Lobby Presence</h3>
-              <p>Track who is online before you start the game.</p>
+              <h3>Students in the lobby ({players.length})</h3>
+              <p>Everyone who has joined so far. Start the game once the class is in.</p>
             </div>
             <div className="tab-row">
               <span className="chip chip-online">{presenceSummary.onlineCount} online</span>
@@ -1194,7 +1324,9 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
           )}
 
           {players.length === 0 ? (
-            <div className="empty-state">No players have joined this lobby yet.</div>
+            <div className="empty-state">
+              Nobody has joined yet. Students appear here as soon as they enter the code {gameCode}.
+            </div>
           ) : (
             <div className="table-wrap">
               <table className="data-table">
@@ -1252,7 +1384,8 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
               <h3>In-Progress Teams</h3>
               <p>
                 Track role-level progress and unblock stuck decisions in real time. Click a team or a student
-                to follow their decisions week by week.
+                to follow their decisions week by week. Keep this page open while teams play: it is what
+                moves each team on to its next week.
               </p>
             </div>
             <div className="tab-row">
@@ -1486,7 +1619,7 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
                       <th>Team</th>
                       {reportExperiment && <th>Condition</th>}
                       <th className="num">Total cost</th>
-                      <th className="num"># Robo players</th>
+                      <th className="num">Robot players</th>
                       <th className="num">Bullwhip</th>
                     </tr>
                   </thead>
@@ -1563,10 +1696,18 @@ const HostLobby: React.FC<Props> = ({ userUid, instructorEmail, isAdmin }) => {
         </section>
       )}
 
-      <div aria-live="polite">
+      <div aria-live="polite" className="toast-region">
         {feedback && (
-          <div className={`alert ${feedback.tone === "error" ? "alert-error" : "alert-success"}`}>
-            {feedback.message}
+          <div className={`alert toast ${feedback.tone === "error" ? "alert-error" : "alert-success"}`}>
+            <span>{feedback.message}</span>
+            <button
+              type="button"
+              className="toast-close"
+              aria-label="Dismiss message"
+              onClick={() => setFeedback(null)}
+            >
+              ×
+            </button>
           </div>
         )}
       </div>

@@ -1,0 +1,21 @@
+{
+  "prompt_user": "A calm waiting scene in exactly the same illustration style as the reference: the same yellow delivery truck parked and resting, next to a neat stack of beer crates, with an orange tabby cat curled up asleep on top of the crates. A small wall clock or a steaming mug nearby. A few hop leaves as decoration. No people, no lettering, no signs with words, no numbers on anything except plain clock hands. Compact composition, objects grouped in the middle.",
+  "prompt_sent": "A calm waiting scene in exactly the same illustration style as the reference: the same yellow delivery truck parked and resting, next to a neat stack of beer crates, with an orange tabby cat curled up asleep on top of the crates. A small wall clock or a steaming mug nearby. A few hop leaves as decoration. No people, no lettering, no signs with words, no numbers on anything except plain clock hands. Compact composition, objects grouped in the middle.  Flat vector-style illustration with soft rounded geometry, clean bold outlines of uniform weight, generous negative space, and a warm friendly tone. Slight paper-grain texture. No gradients meshes, no drop shadows, no photorealism.  Use only this colour palette: #1B3B6F, #FFB800, #E8F1F8, #2E9E6B, #D94F4F, #2B2B2B.  Designed for undergraduate teaching apps. Optimistic but not childish.  A single isolated subject, no drop shadow, no ground plane.  High contrast and clearly readable when projected at a distance. Avoid embedded paragraphs of text.",
+  "kind": "raster",
+  "transparent": true,
+  "preset": "house",
+  "references": [
+    "public/assets/landing-supply-chain.png"
+  ],
+  "alt": "A parked delivery truck beside a stack of beer crates, with a cat asleep on top",
+  "provider": "gemini",
+  "model": "gemini-nano-banana-3",
+  "aspect": "16:9",
+  "size": "1K",
+  "background": "transparent",
+  "task": null,
+  "api": "interactions",
+  "file": "waiting-truck-cat.png",
+  "bytes": 1496549,
+  "created": "2026-12-17T10:21:27-0600"
+}

@@ -2,23 +2,30 @@ import React, { useState } from "react";
 import { FirebaseError } from "firebase/app";
 import { joinOrResumePlayer } from "../api";
 
-const PLAYER_GAME_CODE_KEY = "beerGame_player_gameCode";
-const PLAYER_ID_KEY = "beerGame_player_playerId";
-const PLAYER_ROLE_KEY = "beerGame_player_role";
-const PLAYER_TOKEN_KEY = "beerGame_player_sessionToken";
+import {
+  PLAYER_GAME_CODE_KEY,
+  PLAYER_ID_KEY,
+  PLAYER_ROLE_KEY,
+  PLAYER_TOKEN_KEY,
+} from "../utils/playerSession";
+import { lookalikeCharsIn, normalizeJoinCode } from "../utils/joinCode";
 
 interface PlayerJoinProps {
+  /** Code from a join link or typed on the start page. */
+  initialCode?: string;
   onJoined: () => void;
 }
 
-const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
-  const [gameCode, setGameCode] = useState("");
+const PlayerJoin: React.FC<PlayerJoinProps> = ({ initialCode = "", onJoined }) => {
+  const [gameCode, setGameCode] = useState(() => normalizeJoinCode(initialCode));
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const codePreview = gameCode.trim().toUpperCase();
   const namePreview = name.trim();
+  const lookalikes = lookalikeCharsIn(codePreview);
+  const codeTooShort = codePreview.length > 0 && codePreview.length < 4;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,13 +57,19 @@ const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
       if (fbErr?.message?.includes("NAME_TAKEN") || code.includes("already-exists")) {
         setError("This name is already in use for this session. Please choose a different name.");
       } else if (code.includes("resource-exhausted")) {
-        setError("This game is in progress and all seats are currently occupied.");
+        setError("Too many tries in a short time. Wait a minute, check the session code, and try again.");
       } else if (code.includes("failed-precondition")) {
-        setError("This session is not joinable (ended or expired).");
-      } else if (code.includes("not-found")) {
-        setError("No session with that code was found.");
+        setError("This session has ended, so nobody can join it any more. Ask your instructor for the current code.");
+      } else if (code.includes("invalid-argument") && /name/i.test(fbErr?.message ?? "")) {
+        setError("That name cannot be used. Try a shorter one with plain letters and numbers.");
+      } else if (code.includes("not-found") || code.includes("invalid-argument")) {
+        setError(
+          `There is no session with the code ${codePreview}. Check it against the code your instructor is showing.`
+        );
+      } else if (code.includes("unavailable") || code.includes("deadline-exceeded") || code.includes("internal")) {
+        setError("Could not reach the game. Check your internet connection and try again.");
       } else {
-        setError("Failed to join session.");
+        setError("Could not join the session. Please try again.");
       }
     } finally {
       setLoading(false);
@@ -64,12 +77,8 @@ const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
   };
 
   const handleCodeChange = (nextValue: string) => {
-    const normalized = nextValue
-      .toUpperCase()
-      .replace(/\s+/g, "")
-      .replace(/[^A-Z0-9]/g, "")
-      .slice(0, 8);
-    setGameCode(normalized);
+    setGameCode(normalizeJoinCode(nextValue));
+    setError(null);
   };
 
   return (
@@ -88,11 +97,11 @@ const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
             </div>
             <div className="join-step">
               <span className="chip chip-neutral">Step 2</span>
-              <span>Use any name you want, but remember it.</span>
+              <span>Pick a name. Use the same one if you ever need to rejoin.</span>
             </div>
             <div className="join-step">
               <span className="chip chip-neutral">Step 3</span>
-              <span>Wait for team assignment after joining.</span>
+              <span>Wait in the lobby until your instructor starts the game.</span>
             </div>
           </div>
         </aside>
@@ -108,13 +117,25 @@ const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
                 inputMode="text"
                 autoCapitalize="characters"
                 autoCorrect="off"
+                autoComplete="off"
                 spellCheck={false}
+                autoFocus={!gameCode}
                 value={gameCode}
                 onChange={(e) => handleCodeChange(e.target.value)}
                 placeholder="ABCD"
+                aria-describedby="join-session-code-help"
                 required
               />
-              <p className="field-help">4-8 uppercase characters (example: ABCD).</p>
+              <p className="field-help" id="join-session-code-help" aria-live="polite">
+                {lookalikes.length > 0 ? (
+                  <span className="field-help-warning">
+                    Session codes never contain {lookalikes.map((c) => (c === "0" ? "the digit 0" : c === "1" ? "the digit 1" : `the letter ${c}`)).join(" or ")}.
+                    Look again: it may be a similar-looking character.
+                  </span>
+                ) : (
+                  "Four letters or digits, shown on your instructor's screen. Capitals are filled in for you."
+                )}
+              </p>
             </div>
 
             <div className="field">
@@ -124,7 +145,11 @@ const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
                 className="input"
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setError(null);
+                }}
+                autoFocus={Boolean(gameCode)}
                 placeholder="Ava"
                 autoComplete="nickname"
                 maxLength={32}
@@ -132,21 +157,10 @@ const PlayerJoin: React.FC<PlayerJoinProps> = ({ onJoined }) => {
               />
             </div>
 
-            {(codePreview || namePreview) && (
-              <div className="join-preview">
-                <div>
-                  Session: <strong>{codePreview || "..."}</strong>
-                </div>
-                <div>
-                  Name: <strong>{namePreview || "..."}</strong>
-                </div>
-              </div>
-            )}
-
             <button
               className="btn-primary join-submit-btn"
               type="submit"
-              disabled={loading || !codePreview || !namePreview}
+              disabled={loading || !codePreview || !namePreview || codeTooShort}
             >
               {loading ? "Joining..." : "Join Game"}
             </button>

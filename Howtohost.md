@@ -2,7 +2,7 @@
 
 This guide is for the current codebase, which now includes:
 
-- Firebase Authentication (instructor/admin login)
+- Firebase Authentication (instructor/admin login, anonymous sign-in for students)
 - Cloud Functions (session + player APIs, instructor approvals, email notifications)
 - Firestore security rules + indexes
 - Secret Manager values required by backend functions
@@ -46,14 +46,23 @@ In [Firebase Console](https://console.firebase.google.com):
 
 1. Create a new project.
 2. Enable **Firestore Database**.
-3. Enable **Authentication** and turn on `Email/Password` sign-in.
+3. Enable **Authentication** and, under **Sign-in method**, turn on two providers:
+   - `Email/Password` (instructor and admin login)
+   - `Anonymous` (students: they join with a session code and are signed in
+     anonymously behind the scenes). On a new project this provider is off, and
+     until you enable it no student can join a session or play a practice game.
 4. Add a **Web App** and copy firebase config values.
 5. Enable **App Check** for your web app and create a reCAPTCHA v3 site key.
 
 Notes:
 
 - Because this app uses Cloud Functions + scheduled cleanup, use **Blaze** billing plan.
-- Scheduled function: hourly session cleanup.
+- Two scheduled functions run every Monday night: one deletes sessions older than
+  30 days and unfinished practice games older than 7 days; the other deletes
+  sign-in accounts that are no longer needed (anonymous student accounts after
+  30 days, instructor sign-ups that never submitted an application after 7 days).
+- The practice-mode leaderboard (`practiceScores`) is never deleted automatically.
+  The admin can remove single entries from the leaderboard in the app.
 
 ## 4. Configure local environment (`.env`)
 
@@ -156,9 +165,17 @@ firebase deploy
 ## 10. First-run bootstrap (important)
 
 1. Open your deployed site.
-2. Use **Instructor / Admin**.
-3. Register/sign in with the same email you set in `ADMIN_EMAIL`.
-4. The app auto-bootstraps this account as approved admin.
+2. Click **Request Instructor Access** and register with the same email you set
+   in `ADMIN_EMAIL`.
+3. Open the verification email and click the link. (This email is sent through
+   Resend, so the secrets from section 6 must be in place. If it does not
+   arrive, see "Function email not sent" below.)
+4. Go back to the site. Once the email is verified, the app makes this account
+   the approved admin automatically; reload the page if it still shows
+   "pending".
+
+The admin email must be verified first on purpose: otherwise anyone who
+registered your admin address before you did would become the admin.
 
 After that, admin can approve/reject instructors and monitor usage.
 
@@ -168,11 +185,18 @@ After that, admin can approve/reject instructors and monitor usage.
 2. Confirm the applicant receives the verification email and the admin receives a notification email.
 3. Approve the instructor in Admin Dashboard.
 4. Instructor logs in and creates a session.
-5. Student joins with session code + name.
+5. Student joins with session code + name. (If this fails for every student,
+   the `Anonymous` sign-in provider from section 3 is off.)
 6. Try duplicate name in same session (should be blocked).
 7. In lobby, confirm online/offline status updates.
-8. Start game and verify order progress meter + blink behavior.
-9. Disconnect network briefly and confirm reconnect overlay appears.
+8. Reload the student's page: it should return to the lobby, not the start page.
+9. Start game and verify order progress meter + blink behavior.
+10. Place orders for every student on a team and confirm the team moves to the
+    next week. Weeks are played by the instructor's browser, so this only
+    happens while the instructor dashboard is open on that session.
+11. Disconnect network briefly and confirm reconnect overlay appears.
+12. End the round, then export the PDF report and download the complete data.
+13. On the start page, play a practice game and put a name on the leaderboard.
 
 ## 12. Updating later
 
@@ -182,11 +206,13 @@ When you pull new code:
 npm install
 cd functions
 npm install
-npm run build
 cd ..
-npm run build
-firebase deploy
+firebase deploy --only firestore   # rules and indexes, in case they changed
+npm run deploy                     # lint, build, then deploy functions + hosting
 ```
+
+Deploy the functions together with the website: new versions of the site often
+rely on changes in the functions.
 
 ## 13. Billing kill switch (recommended)
 
@@ -231,6 +257,28 @@ Usually means one of:
 - Firestore rules not deployed
 - Instructor not approved yet
 - Admin email mismatch with `ADMIN_EMAIL`
+
+### The admin account is stuck on "pending"
+
+The account becomes admin only when its email matches `ADMIN_EMAIL` exactly and
+has been verified. Check the secret (`firebase functions:secrets:access
+ADMIN_EMAIL`), click the link in the verification email, then reload the site.
+If you changed the secret, redeploy the functions so they pick it up.
+
+### A team does not move to the next week
+
+Weeks are played by the instructor's browser. Keep the instructor dashboard
+open on the session (the "Instructor Console" tab, with the session selected)
+for the whole game; if it was closed, open it again and the teams that are
+ready move on. With "Keep all teams on the same week" on, a team also waits
+until every other team has ordered.
+
+### Students cannot join a session
+
+If instructors can log in but students get an error when they join (browser
+console: `auth/admin-restricted-operation` or `auth/operation-not-allowed`),
+the `Anonymous` sign-in provider is off. Turn it on under Firebase Console →
+Authentication → Sign-in method.
 
 ### Function email not sent
 
