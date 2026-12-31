@@ -737,6 +737,15 @@
   color: var(--dash-text-muted);
 }
 
+.landing-role-card .landing-video-link {
+  margin-top: 0.5rem;
+}
+
+.landing-video-link a {
+  font-weight: 600;
+  color: var(--dash-primary-strong);
+}
+
 .landing-role-action,
 .landing-join-form {
   margin-top: auto;

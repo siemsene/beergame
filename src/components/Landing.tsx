@@ -13,6 +13,7 @@ interface LandingProps {
 // In the order the illustration shows them, left to right.
 const STAGES = ["Factory", "Distributor", "Wholesaler", "Retailer"];
 const CHAIN_ART = "/assets/landing-supply-chain.webp";
+const OVERVIEW_VIDEO = "https://youtu.be/XakOIAjvMB4";
 
 const Landing: React.FC<LandingProps> = ({ version, onJoin, onPractice, onInstructor, onRequestAccess }) => {
   const [code, setCode] = useState("");
@@ -127,6 +128,12 @@ const Landing: React.FC<LandingProps> = ({ version, onJoin, onPractice, onInstru
           <div>
             <h3>Instructors / Admin</h3>
             <p>Create a session, follow every team live, and get the charts for your debrief.</p>
+            <p className="landing-video-link">
+              <a href={OVERVIEW_VIDEO} target="_blank" rel="noopener noreferrer">
+                <span aria-hidden="true">▶</span> Watch the 2-minute overview video
+                <span className="visually-hidden"> (opens YouTube in a new tab)</span>
+              </a>
+            </p>
           </div>
           <div className="landing-role-action">
             <button className="btn-secondary landing-btn" onClick={onInstructor}>

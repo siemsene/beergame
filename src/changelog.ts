@@ -20,6 +20,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.3",
+    date: "2026-12-31",
+    summary: "A two-minute overview video, linked from the start page.",
+    changes: [
+      {
+        kind: "new",
+        text: "The start page now links to a two-minute video that shows how a session runs and what is new in version 2. You find it in the Instructors box; it opens on YouTube in a new tab and is handy to send to colleagues who have not seen the game yet.",
+      },
+    ],
+  },
+  {
     version: "2.2",
     date: "2026-12-17",
     summary: "Robot players now behave much more like students: calm until the change in demand actually reaches them, and without the oversized peak orders.",
