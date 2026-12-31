@@ -42,3 +42,6 @@ scripts/robot-calibration/data/
 functions/src/shared/
 
 .lottie-search.json
+
+# Promo video working files (recordings, renders, audio)
+promo/
