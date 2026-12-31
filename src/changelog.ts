@@ -20,6 +20,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.4",
+    date: "2026-12-31",
+    summary: "The game is easier to find on Google and looks better when you share its link.",
+    changes: [
+      {
+        kind: "improved",
+        text: "Search engines now get a proper description of the game, so it should become easier to find when people search for the Beer Game online. This takes a few weeks to show.",
+      },
+      {
+        kind: "improved",
+        text: "When you paste the game's address into an email, chat or slide, it now shows a preview with a picture and a short description instead of a bare link. The browser tab also has a more descriptive title.",
+      },
+    ],
+  },
+  {
     version: "2.3",
     date: "2026-12-31",
     summary: "A two-minute overview video, linked from the start page.",

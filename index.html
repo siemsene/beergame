@@ -4,10 +4,77 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>The Beer Game</title>
+    <title>The Beer Game Online: Free Supply Chain Simulation for the Classroom</title>
+    <meta name="description" content="Play the Beer Game online, free, in any browser. The classic supply chain simulation for teaching the bullwhip effect: students join with a code, instructors follow every team live and get charts for the debrief." />
+    <link rel="canonical" href="https://beergame.edutool.org/" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="The Beer Game" />
+    <meta property="og:title" content="The Beer Game Online: Free Supply Chain Simulation for the Classroom" />
+    <meta property="og:description" content="Play the Beer Game online, free, in any browser. The classic supply chain simulation for teaching the bullwhip effect: students join with a code, instructors follow every team live and get charts for the debrief." />
+    <meta property="og:url" content="https://beergame.edutool.org/" />
+    <meta property="og:image" content="https://beergame.edutool.org/assets/share-preview.jpg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="720" />
+    <meta property="og:image:alt" content="The Beer Game: order charts for several teams next to the game's title" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "The Beer Game",
+        "alternateName": ["Beer Distribution Game", "Beer Game Online"],
+        "url": "https://beergame.edutool.org/",
+        "description": "Play the Beer Game online, free, in any browser. The classic supply chain simulation for teaching the bullwhip effect: students join with a code, instructors follow every team live and get charts for the debrief.",
+        "image": "https://beergame.edutool.org/assets/share-preview.jpg",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Any (runs in a web browser)",
+        "browserRequirements": "Requires JavaScript",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+
+    <style>
+      /* Shown only until the app has loaded; also what search engines read first. */
+      .static-intro { max-width: 720px; margin: 0 auto; padding: 48px 24px; color: #16264a; line-height: 1.55; }
+      .static-intro h1 { font-size: 2.2rem; line-height: 1.15; margin: 0 0 12px; }
+      .static-intro h2 { font-size: 1.15rem; margin: 28px 0 8px; }
+      .static-intro ul { padding-left: 1.2rem; margin: 0; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="static-intro">
+        <h1>The Beer Game: a free online supply chain simulation</h1>
+        <p>
+          The Beer Game, also known as the Beer Distribution Game, is the classic classroom
+          simulation of a supply chain. It runs in the browser, is free to use for typical class
+          sizes, and needs no installation.
+        </p>
+        <h2>How it works</h2>
+        <p>
+          Teams of four play the retailer, wholesaler, distributor and factory. Every week each
+          player decides how much to order. Orders travel up the chain, beer travels down, and both
+          take time to arrive. Stock costs money and unfilled orders cost more, and students
+          experience the bullwhip effect for themselves.
+        </p>
+        <h2>For instructors</h2>
+        <ul>
+          <li>Create a session and let students join with a code on a phone or laptop.</li>
+          <li>Follow any team live: stock, backlog and orders week by week.</li>
+          <li>Keep all teams on the same week, or let each team play at its own pace.</li>
+          <li>Add an optional order advisor, or run the session as an experiment with a statistical comparison.</li>
+          <li>Debrief with a leaderboard, order charts for every team, a PDF report and the complete data.</li>
+          <li>Robot players fill empty seats, and a practice mode lets anyone play alone.</li>
+        </ul>
+        <p>
+          <a href="https://youtu.be/XakOIAjvMB4">Watch the two-minute overview video</a>
+        </p>
+        <noscript><p>The game itself needs JavaScript. Please turn it on to play.</p></noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

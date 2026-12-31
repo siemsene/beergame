@@ -24,7 +24,7 @@ To release a change, add a new entry at the top of `src/changelog.ts`. The versi
 
 ## Hosting
 
-I host this version of the game [here](https://go.wisc.edu/394776). I added a guide on how to set up hosting yourself [here](https://github.com/siemsene/beergame/blob/main/Howtohost.md). Firebase's pay-as-you-go plan is required, but typical classroom use stays within its free limits.
+I host this version of the game at [beergame.edutool.org](https://beergame.edutool.org). I added a guide on how to set up hosting yourself [here](https://github.com/siemsene/beergame/blob/main/Howtohost.md). Firebase's pay-as-you-go plan is required, but typical classroom use stays within its free limits.
 
 The hosted game runs on cloud services (Firebase). These services are free only up to certain daily usage limits. Above those limits, I incur out-of-pocket costs.
 

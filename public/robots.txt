@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://beergame.edutool.org/sitemap.xml
